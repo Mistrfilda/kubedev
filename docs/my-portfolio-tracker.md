@@ -22,7 +22,6 @@ microk8s kubectl apply -f my-portfolio-tracker-pv.yaml
 microk8s kubectl apply -f my-portfolio-tracker-pvc.yaml
 microk8s kubectl apply -f my-portfolio-tracker-log-pvc.yaml
 microk8s kubectl apply -f my-portfolio-tracker-puppeter-pvc.yaml
-microk8s kubectl apply -f my-portfolio-tracker-gemini-pvc.yaml
 microk8s kubectl apply -f my-portfolio-tracker-oauth-pvc.yaml
 ```
 
@@ -57,6 +56,7 @@ kubectl apply -f my-portfolio-tracker-php-deployment.yaml
 7. Nasadit cronjobs z `cronjobs`
 ```shell
 kubectl apply -f my-portfolio-tracker-cronjobs.yaml
+kubectl apply -f my-portfolio-tracker-queues-consumers.yaml
 ```
 
 8. Nasadit konfiguraci pro ingress z `ingress`

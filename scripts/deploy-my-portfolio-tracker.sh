@@ -33,6 +33,9 @@ microk8s kubectl apply -f "$KUBEDEV_ROOT/volumes/my-portfolio-tracker-oauth-pvc.
 microk8s kubectl apply -f "$KUBEDEV_ROOT/cronjobs/my-portfolio-tracker-cronjobs.yaml"
 microk8s kubectl delete cronjob php-doctrine-generate-proxies --ignore-not-found=true
 
+# Stop the retired worker before the migration removes its processing columns.
+microk8s kubectl delete cronjob php-ai-queue-consumer --ignore-not-found=true --cascade=foreground --timeout=180s
+
 MIGRATION_JOB="manual-cronjob-run-php-database-migration-$TIMESTAMP"
 microk8s kubectl create job --from=cronjob/php-database-migrations "$MIGRATION_JOB"
 wait_for_job "$MIGRATION_JOB" 300
@@ -48,7 +51,6 @@ microk8s kubectl rollout status deployment/nginx-deployment --timeout=180s
 
 microk8s kubectl delete cronjob php-notification-queue-consumer --ignore-not-found=true
 microk8s kubectl delete cronjob php-job-request-consumer --ignore-not-found=true
-microk8s kubectl delete cronjob php-ai-queue-consumer --ignore-not-found=true
 microk8s kubectl apply -f "$KUBEDEV_ROOT/cronjobs/my-portfolio-tracker-queues-consumers.yaml"
 
 # Flush application cache (DB 0) while preserving Nette sessions (DB 1).
