@@ -1,0 +1,96 @@
+# MicroK8s on Raspberry Pi
+
+This overview describes the cluster as verified on 25 December 2026. Before making
+a change, compare the current state of the node with the relevant manifest. The
+[original setup guide](init.md) covers an older version of MicroK8s. If you need to
+replace the board or drive, see the [recovery checklist](raspberry-pi-recovery.md).
+
+## Node and access
+
+| Component | Verified configuration |
+|---|---|
+| Hardware | Raspberry Pi 5, ARM64, 8 GB RAM, one NVMe drive for the OS and data |
+| Operating system | Debian 12 Bookworm, `/boot/firmware` on VFAT, `/` on ext4, cgroups v2 |
+| Kubernetes | Single node, MicroK8s 1.36.2, `1.36/stable` channel, containerd, Calico |
+| Registry | The build machine pushes over the LAN. Some workloads pull images through the node's loopback interface. |
+
+Keep network details, SSH access, checkout paths and local endpoints in
+`docs/cluster.local.md` using the [settings template](cluster.local.example.md).
+Connect to the Pi and change to its repository root before running the checks below.
+
+In a non-interactive SSH session, `microk8s` may be missing from `PATH`. Run these
+read-only commands on the Pi. Check the current context before running scripts
+that rely on the default namespace.
+
+```bash
+git rev-parse --short HEAD
+/snap/bin/microk8s status
+/snap/bin/microk8s kubectl config current-context
+/snap/bin/microk8s kubectl get nodes
+/snap/bin/microk8s kubectl get deployments,statefulsets,services,ingresses -A
+/snap/bin/microk8s kubectl -n default get cronjobs
+```
+
+## Routing and services
+
+MetalLB assigns its pool's single address to Traefik.
+The [Ingress](../ingress/my-portfolio-tracker-nginx-ingress.yaml) routes requests
+for the Tracker hostname to Nginx through `nginx-service:80`.
+Nginx forwards PHP requests to `php-service:9000`. The `my-portfolio-tracker`
+repository contains the Nginx configuration and builds both images.
+
+| Namespace | Components and dependencies |
+|---|---|
+| `default` | [Tracker](my-portfolio-tracker.md), its CronJobs and consumers, [MariaDB](mysql.md) and the Morris log viewer |
+| `rabbitmq-app` | [RabbitMQ](rabbitmq.md) and its management interface |
+| `valkey` | [Valkey](valkey.md) stores the cache in DB 0 and sessions in DB 1. The [NetworkPolicy](../networkpolicies/valkey-network-policy.yaml) allows clients from `default`. |
+| `gotenberg` | [Gotenberg](gotenberg.md) captures page screenshots and is accessible inside the cluster. |
+| `uptime-kuma` | [Uptime Kuma](uptime-kuma.md) monitors services and consumers. |
+| `traefik`, `metallb-system` | Ingress controller and IP allocation for LoadBalancer Services |
+| `container-registry`, `kube-system` | Registry, DNS, dashboard, metrics-server and hostpath provisioner |
+
+The cluster assigns NodePorts to RabbitMQ, Morris and Uptime Kuma. After restoring
+a Service, check its ports in the Services listing and verify the clients and monitors
+that depend on it.
+
+## Data storage
+
+At the time of the check, each of the eight PVCs was bound to its own PV in the
+`microk8s-hostpath` storage class. The node stored the data under
+`/var/snap/microk8s/common/default-storage/` on the same NVMe drive as the OS.
+The static PVs `mariadb-pv`, `my-pt-log-pv` and `uptime-kuma-pv` defined in
+[volumes/](../volumes/) were unbound (`Available`). A backup of only `/mnt/data`,
+`/mnt/logs` and `/mnt/kuma` would have missed the data these services used.
+
+| PVC | Purpose | Reclaim policy of the bound PV |
+|---|---|---|
+| `default/mariadb-pvc` | MariaDB database | `Retain` |
+| `default/my-pt-oauth-pvc` | OAuth keys for the PHP application | `Delete` |
+| `default/my-pt-log-pvc` | PHP and job logs, also read by Morris | `Delete` |
+| `default/my-pt-pvc` | Nginx logs | `Delete` |
+| `default/my-pt-puppeter-pvc` | Files in `/var/puppeter/files` | `Delete` |
+| `rabbitmq-app/rabbitmq-data-rabbitmq-0` | RabbitMQ data in a PVC created from the StatefulSet template | `Delete` |
+| `uptime-kuma/uptime-kuma-pvc` | Monitoring state | `Delete` |
+| `container-registry/registry-claim` | Local images | `Delete` |
+
+Before a backup or restore, find the PV in the `VOLUME` column for the relevant PVC.
+Verify that the PV points back to the same claim name and namespace.
+
+```bash
+/snap/bin/microk8s kubectl get pvc -A
+/snap/bin/microk8s kubectl get pv -o custom-columns=PV:.metadata.name,NS:.spec.claimRef.namespace,PVC:.spec.claimRef.name,POLICY:.spec.persistentVolumeReclaimPolicy,PATH:.spec.hostPath.path
+```
+
+With the [Delete reclaim policy](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#delete),
+deleting a PVC can also delete its data. Even `Retain` cannot protect against drive failure.
+
+## Scheduled tasks on the Pi
+
+The deployment user's crontab runs three related tasks in the `Europe/Prague` time zone.
+
+- Every five minutes, `scripts/consumers-monitoring.sh` checks the Tracker consumers.
+- At 03:00, a host script downloads backups from the VPS. Its path is recorded in the local settings.
+- At 04:00, the [backup retention job](../maintenance/vps-backup-retention.cron) runs.
+
+[Registry cleanup](cleanup.md) runs manually. The application's scheduled jobs are
+defined separately in [cronjobs/](../cronjobs/).

@@ -1,12 +1,33 @@
-My kubedev
-------
-- [init](docs/init.md)
-- [mysql](docs/mysql.md)
-- [my-portfolio-tracker](docs/my-portfolio-tracker.md)
-- [uptime-kuma](docs/uptime-kuma.md)
-- [rabbitmq.md](docs/rabbitmq.md)
-- [gotenberg](docs/gotenberg.md)
-- [valkey](docs/valkey.md)
-- [K8S update](docs/k8s-update.md)
-- [Refresh K8S certificates](docs/refresh-certs.md)
-- [Disk usage cleanup](docs/cleanup.md)
+# kubedev
+
+Kubernetes manifests and maintenance scripts for My Portfolio Tracker and its supporting
+services on a single-node MicroK8s cluster running on a Raspberry Pi 5.
+
+- The [cluster overview](docs/cluster.md) covers networking, storage and scheduled tasks on the Pi and in Kubernetes.
+- The [Raspberry Pi recovery checklist](docs/raspberry-pi-recovery.md) explains how to prepare for a board or disk failure.
+- [AGENTS.md](AGENTS.md) lists the repository's coding agent skills and local checks.
+
+## Local settings
+
+For work on a specific installation, copy the [settings template](docs/cluster.local.example.md)
+to `docs/cluster.local.md` and fill in the values locally. Git ignores the copy.
+Keep credentials outside both files. The template explains the shell variables
+used in the guides. Updating these notes does not reconfigure the deployment scripts
+or Kubernetes manifests.
+
+## Setup and maintenance
+
+- [Original MicroK8s installation](docs/init.md)
+- [Migration to Traefik and MetalLB](docs/traefik.md)
+- [MicroK8s updates](docs/k8s-update.md)
+- [MicroK8s certificate renewal](docs/refresh-certs.md)
+- [Disk cleanup and backup retention](docs/cleanup.md)
+
+## Applications and services
+
+- [My Portfolio Tracker](docs/my-portfolio-tracker.md)
+- [MariaDB builds and upgrades](docs/mysql.md)
+- [RabbitMQ](docs/rabbitmq.md)
+- [Gotenberg](docs/gotenberg.md)
+- [Valkey](docs/valkey.md)
+- [Uptime Kuma](docs/uptime-kuma.md)

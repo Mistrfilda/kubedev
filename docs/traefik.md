@@ -1,141 +1,161 @@
-# Migrace z NGINX Ingress na Traefik
+# Migrate from NGINX Ingress to Traefik
 
-### 1. Vypnutí NGINX Ingress
+This guide records the migration to Traefik and MetalLB. See the [cluster overview](cluster.md)
+for the current routing configuration.
 
-```bash 
+Set `PI_IP` to the node's IPv4 address without a prefix length and `TRACKER_HOST`
+to the Tracker Ingress hostname in the shell you use for these commands.
+The [local settings](cluster.local.example.md) are a reference and are not loaded automatically.
+
+## Migration steps
+
+### 1. Disable NGINX Ingress
+
+```bash
 microk8s disable ingress
 ```
 
-### 2. Zapnutí Traefik
+### 2. Enable Traefik
 
-```bash 
+```bash
 microk8s enable traefik
-``` 
-
-### 3. Zapnutí MetalLB (pro LoadBalancer support)
-```bash 
-microk8s enable metallb:192.168.1.245-192.168.1.245
 ```
 
-```bash 
-kubectl apply -f ingress/my-portfolio-tracker-traefik-ingress.yaml
+### 3. Enable MetalLB for LoadBalancer Services
+
+Configure a pool containing the Pi's single IP address.
+
+```bash
+microk8s enable "metallb:${PI_IP:?Set PI_IP}-${PI_IP}"
 ```
 
-### 4. Smazání starého NGINX Ingress
-```bash 
+Apply the [Tracker Ingress](../ingress/my-portfolio-tracker-nginx-ingress.yaml) from the repository root.
+
+```bash
+kubectl apply -f ingress/my-portfolio-tracker-nginx-ingress.yaml
+```
+
+### 4. Remove the old NGINX Ingress
+
+```bash
 kubectl delete ingress nginx-ingress
-``` 
+```
 
-### 5. Změna nginx-service na ClusterIP
-Upraveno `services/my-portfolio-tracker-nginx-service.yaml`:
-- Změna z `type: LoadBalancer` na `type: ClusterIP`
-- Traefik Ingress se postará o routing, nepotřebujeme LoadBalancer
+### 5. Switch nginx-service to ClusterIP
 
+Traefik now routes requests to Nginx. The [Nginx Service](../services/my-portfolio-tracker-nginx-service.yaml)
+therefore changed from `LoadBalancer` to `ClusterIP`.
 
-```bash 
+```bash
 kubectl apply -f services/my-portfolio-tracker-nginx-service.yaml
 ```
 
-### 6. Změna uptime-kuma služby na NodePort
-Upraveno `services/uptime-kuma-service.yaml`:
-- Změna z `type: LoadBalancer` na `type: NodePort`
-- Důvod: Uvolnit IP adresu 192.168.1.245 pro Traefik
+### 6. Switch Uptime Kuma to NodePort
 
-```bash 
+The [Uptime Kuma Service](../services/uptime-kuma-service.yaml) changed from
+`LoadBalancer` to `NodePort` to free up the pool's only IP address for Traefik.
+
+```bash
 kubectl apply -f services/uptime-kuma-service.yaml
-``` 
-
-### 7. Restart MetalLB (pokud IP zůstává pending)
-```bash 
-kubectl rollout restart deployment controller -n metallb-system kubectl rollout restart daemonset speaker -n metallb-system
 ```
 
-## Verifikace
+### 7. Restart MetalLB if the external IP is still pending
 
-### Zkontrolovat Traefik pod
-```bash 
+```bash
+kubectl rollout restart deployment controller -n metallb-system
+kubectl rollout restart daemonset speaker -n metallb-system
+```
+
+## Verify the migration
+
+### Check the Traefik pod
+
+```bash
 kubectl get pods -n traefik
 ```
 
-Očekávaný výstup: `Running`
+The pod should be `Running`.
 
-### Zkontrolovat Traefik službu
-```bash 
+### Check the Traefik Service
+
+```bash
 kubectl get svc -n traefik traefik
 ```
 
-Očekávaný výstup: `EXTERNAL-IP: 192.168.1.245`
+The `EXTERNAL-IP` column should match the value of `PI_IP`.
 
-### Zkontrolovat Ingress
-```bash 
+### Check the Ingress
+
+```bash
 kubectl get ingress
 ```
 
-Očekávaný výstup: `traefik-ingress` s CLASS `traefik`
+The `traefik-ingress` resource should show `traefik` in the `CLASS` column.
 
-### Test funkčnosti
-```bash 
-curl -H "Host: my-new-portfolio-tracker.internal" http://192.168.1.245
+### Test routing
+
+```bash
+curl -H "Host: ${TRACKER_HOST:?Set TRACKER_HOST}" "http://${PI_IP:?Set PI_IP}"
 ```
 
-Nebo v prohlížeči:
-```
-http://my-new-portfolio-tracker.internal
-``` 
+Alternatively, open `http://<TRACKER_HOST>` in a browser using the actual hostname.
 
-## Traefik vs NGINX Ingress - Rozdíly
+## Differences between NGINX Ingress and Traefik
 
-| Parametr | NGINX Ingress | Traefik |
-|----------|---------------|---------|
-| ingressClassName | `public` | `traefik` |
+| Setting | NGINX Ingress | Traefik |
+|---|---|---|
+| `ingressClassName` | `public` | `traefik` |
 | Annotations | `nginx.ingress.kubernetes.io/*` | `traefik.ingress.kubernetes.io/*` |
-| Rewrite | `nginx.ingress.kubernetes.io/rewrite-target` | Většinou není potřeba |
+| URL rewriting | `nginx.ingress.kubernetes.io/rewrite-target` | Usually unnecessary for this setup |
 
-## Přístup k Uptime Kuma po migraci
+## Access Uptime Kuma after the migration
 
-Uptime Kuma nyní běží na NodePort. Zjištění portu:
-```bash 
+Look up the NodePort assigned to Uptime Kuma.
+
+```bash
 kubectl get svc -n uptime-kuma uptime-kuma-tcp
 ```
 
-Přístup:
-```
-http://192.168.1.245:
-``` 
+Open `http://<PI_IP>:<node-port>` using the node's address and the assigned port.
 
 ## Troubleshooting
 
-### Traefik služba má status "pending"
-Zkontroluj MetalLB:
+### The Traefik Service has a pending external IP
+
+Check the MetalLB pods and controller logs.
+
+```bash
+kubectl get pods -n metallb-system
+kubectl logs -n metallb-system deployment/controller
 ```
 
-bash kubectl get pods -n metallb-system kubectl logs -n metallb-system deployment/controller```
+### Ingress routing fails
 
-### Ingress nefunguje
-Zkontroluj, že ingressClassName je `traefik`:
+Check that `ingressClassName` is set to `traefik`.
+
+```bash
+kubectl get ingress -o yaml
 ```
 
-bash kubectl get ingress -o yaml``` 
+### Port forwarding fails
 
-### Port forwarding problémy
-MicroK8s Traefik standardně běží na portech:
-- HTTP: 8000 (nebo 80 s LoadBalancer)
-- HTTPS: 8443 (nebo 443 s LoadBalancer)
+In this setup, Traefik listens on port 8000 for HTTP and 8443 for HTTPS.
+The LoadBalancer exposes ports 80 and 443 respectively. Check the Service
+for its assigned NodePorts.
 
-Zjištění NodePort:
-```bash 
+```bash
 kubectl get svc -n traefik traefik
 ```
 
-## Budoucí vylepšení
+## Future improvements
 
-- [ ] Nastavit HTTPS s cert-manager
-- [ ] Přidat Traefik middleware (rate limiting, auth)
-- [ ] Přidat Traefik dashboard
-- [ ] Monitorovat Traefik s Prometheus
+- [ ] Configure HTTPS with cert-manager.
+- [ ] Add Traefik middleware for rate limiting and authentication.
+- [ ] Enable the Traefik dashboard.
+- [ ] Monitor Traefik with Prometheus.
 
-## Poznámky
+## Address allocation
 
-- MetalLB přiděluje IP adresy službám, ne porty
-- Každá LoadBalancer služba potřebuje vlastní IP z poolu
-- Traefik v MicroK8s používá standardně porty 8000/8443, s MetalLB může používat 80/443
+MetalLB assigns IP addresses to Services. Each LoadBalancer Service in this setup
+needs its own address from the pool. The pool has only one address, which Traefik uses
+to expose HTTP and HTTPS.

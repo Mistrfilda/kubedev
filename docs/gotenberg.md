@@ -9,7 +9,8 @@ The in-cluster endpoint is:
 http://gotenberg.gotenberg.svc.cluster.local:3000
 ```
 
-Deploy from `/var/kubedev/kubedev`:
+Run the deployment script from the repository root on the Pi. Check the checkout
+path in the script against your [local settings](cluster.local.example.md).
 
 ```shell
 bash scripts/deploy-gotenberg.sh

@@ -1,21 +1,21 @@
-My portfolio tracker zprovozneni
------
+# My Portfolio Tracker setup
 
-Restart
-----
-```
+## Restart the application and database
+
+```shell
 kubectl rollout restart deployment nginx-deployment
 kubectl rollout restart deployment php-deployment
 microk8s kubectl rollout restart statefulset mariadb
 ```
 
+## Installation
 
-Instalace
------
+My Portfolio Tracker runs in Docker containers. Build the images in the application
+checkout and apply the manifests from the indicated directories in `kubedev`.
+The examples use the original `1.0` tags. Match each tag to the corresponding
+deployment manifest before publishing.
 
-
-1. My-portfolio-tracker jiz pouziva docker containery
-2. Vytvoreni volumes z `volumes`
+### 1. Create the volumes from the `volumes` directory
 
 ```shell
 microk8s kubectl apply -f my-portfolio-tracker-pv.yaml
@@ -25,54 +25,71 @@ microk8s kubectl apply -f my-portfolio-tracker-puppeter-pvc.yaml
 microk8s kubectl apply -f my-portfolio-tracker-oauth-pvc.yaml
 ```
 
-3. Build
+### 2. Build the images
+
 ```shell
- docker-compose build
-``` 
-3. Tag
-```shell
-docker tag my-portfolio-tracker-php 192.168.1.245:32000/my-portfolio-tracker-php:1.0
-docker tag my-portfolio-tracker-nginx 192.168.1.245:32000/my-portfolio-tracker-nginx:1.0
+docker-compose build
 ```
 
-4. Push
+### 3. Tag the images
+
+Set `REGISTRY` in the build shell to the registry host and port from your
+[local settings](cluster.local.example.md). Use the same shell for the push.
+
 ```shell
-docker push 192.168.1.245:32000/my-portfolio-tracker-php:1.0
-docker push 192.168.1.245:32000/my-portfolio-tracker-nginx:1.0   
+docker tag my-portfolio-tracker-php "${REGISTRY:?Set REGISTRY}/my-portfolio-tracker-php:1.0"
+docker tag my-portfolio-tracker-nginx "${REGISTRY:?Set REGISTRY}/my-portfolio-tracker-nginx:1.0"
 ```
 
-5. Nasadit sluzby
+### 4. Push the images to the registry
+
+```shell
+docker push "${REGISTRY:?Set REGISTRY}/my-portfolio-tracker-php:1.0"
+docker push "${REGISTRY:?Set REGISTRY}/my-portfolio-tracker-nginx:1.0"
+```
+
+### 5. Apply the Services from `services/`
+
 ```shell
 kubectl apply -f my-portfolio-tracker-php-service.yaml
 kubectl apply -f my-portfolio-tracker-nginx-service.yaml
 ```
 
-6. Nasadit deployment z `/deployment`
+### 6. Apply the Deployments from `deployment/`
+
 ```shell
 kubectl apply -f my-portfolio-tracker-nginx-deployment.yaml
 kubectl apply -f my-portfolio-tracker-php-deployment.yaml
 ```
 
-7. Nasadit cronjobs z `cronjobs`
+### 7. Apply the CronJobs from `cronjobs/`
+
 ```shell
 kubectl apply -f my-portfolio-tracker-cronjobs.yaml
 kubectl apply -f my-portfolio-tracker-queues-consumers.yaml
 ```
 
-8. Nasadit konfiguraci pro ingress z `ingress`
+### 8. Apply the Ingress configuration from `ingress/`
+
 ```shell
 kubectl apply -f my-portfolio-tracker-nginx-ingress.yaml
 ```
 
+## OAuth keys
 
-OAuth klíče
------
+The PHP pod mounts 1 GiB of `microk8s-hostpath` storage at `/var/resources/oauth` through
+`my-pt-oauth-pvc`. The init container sets the directory owner to `www-data` and its mode
+to `0700`, preserving existing keys. The application repository's `deploy-update-k8s-versions.sh`
+script updates both PHP image tags in the Deployment.
 
-`my-pt-oauth-pvc` připojuje 1 GiB z `microk8s-hostpath` do PHP podu na `/var/resources/oauth`. Init container nastaví vlastníka `www-data` a práva adresáře `0700`; existující klíče nepřepisuje. Oba PHP image tagy v deploymentu aktualizuje stávající `deploy-update-k8s-versions.sh` z repozitáře aplikace.
+The deployed application image must use the default path `resources/oauth` for
+`api.oauth.keysDirectory`. Before switching from the old path `var/oauth`, move the
+existing keys to the PVC, preserving their contents and permissions. **Generate keys
+only on an empty volume.** Replacing the keys invalidates existing tokens and interrupts
+sign-ins in progress.
 
-Nasazovaný image aplikace musí obsahovat výchozí cestu `resources/oauth` v `api.oauth.keysDirectory`. Před přechodem ze staré cesty `var/oauth` přenes existující klíče na PVC se zachováním obsahu a práv. Generování nových klíčů je určené pouze pro prázdné úložiště; nahrazení klíčů zneplatní dosavadní tokeny a rozpracovaná přihlášení.
-
-Z kořene tohoto repozitáře aplikuj manifesty v tomto pořadí (na clusteru lze použít `microk8s kubectl`):
+From the root of this repository, apply the manifests in the following order.
+On the cluster node, you can use `microk8s kubectl`.
 
 ```bash
 kubectl -n default apply -f volumes/my-portfolio-tracker-oauth-pvc.yaml
@@ -80,18 +97,21 @@ kubectl -n default apply -f deployment/my-portfolio-tracker-php-deployment.yaml
 kubectl -n default rollout status deployment/php-deployment
 ```
 
-Deploy skript `scripts/deploy-my-portfolio-tracker.sh` aplikuje PVC automaticky před deploymentem. PVC může čekat ve stavu `Pending`, dokud ho nezačne používat pod (`WaitForFirstConsumer`).
+The `scripts/deploy-my-portfolio-tracker.sh` script automatically applies the PVC before
+the Deployment. The PVC may remain `Pending` until a pod uses it (`WaitForFirstConsumer`).
 
-Pro nové prázdné úložiště po prvním nasazení jednou spusť:
+For a new, empty volume, run this command once after the first deployment.
 
 ```bash
 kubectl -n default exec deployment/php-deployment -c php-container -- \
     su -s /bin/sh www-data -c 'cd /var && bin/console oauth:keys:generate'
 ```
 
-Klíče se vytvoří s právy `0600`. Další nasazení je ponechají na PVC, příkaz záměrně odmítá existující klíče přepsat. Již registrované OAuth klienty není potřeba vytvářet znovu.
+The command creates keys with mode `0600` and refuses to overwrite existing keys.
+Subsequent deployments preserve the keys on the PVC. Previously registered OAuth
+clients do not need to be recreated.
 
-Stav a oprávnění lze zkontrolovat bez výpisu obsahu klíčů:
+Check the PVC status and file permissions without printing the key contents.
 
 ```bash
 kubectl -n default get pvc my-pt-oauth-pvc
@@ -99,18 +119,29 @@ kubectl -n default exec deployment/php-deployment -c php-container -- \
     ls -ld /var/resources/oauth /var/resources/oauth/private.key /var/resources/oauth/public.key /var/resources/oauth/encryption.key
 ```
 
-Klíče zálohuj odděleně a PVC nemaž při běžném nasazení. Použitá storage class má reclaim policy `Delete`; odstranění PVC může smazat jeho data. [MicroK8s hostpath storage](https://canonical.com/microk8s/docs/addon-hostpath-storage) ukládá data na konkrétním uzlu a nenahrazuje zálohu.
+Back up the keys separately and keep the PVC during routine deployments. The storage
+class uses the `Delete` reclaim policy, so deleting the PVC can also delete its data.
+[MicroK8s hostpath storage](https://canonical.com/microk8s/docs/addon-hostpath-storage)
+stores data on a single node and provides no backup.
 
-Úklid Redis cache
------
+## Redis cache cleanup
 
-CronJob `php-redis-cache-gc` v `cronjobs/my-portfolio-tracker-cronjobs.yaml` spouští každý den ve **03:15 Europe/Prague** příkaz `php bin/console redis:cache:gc --no-interaction`. Používá PHP image aplikace, její konfiguraci Redis cache a uživatele `www-data`; aplikuje ho stávající `scripts/deploy-my-portfolio-tracker.sh`.
+The `php-redis-cache-gc` CronJob in `cronjobs/my-portfolio-tracker-cronjobs.yaml` runs
+`php bin/console redis:cache:gc --no-interaction` daily at **03:15 Europe/Prague**.
+It runs as `www-data` using the application's PHP image and Redis cache configuration.
+The `scripts/deploy-my-portfolio-tracker.sh` script applies this CronJob.
 
-Příkaz odstraňuje metadata po expirovaných položkách cache. Platné položky cache, session a zámky zachovává. Samotné hodnoty expiruje Redis průběžně. Denní interval lze zkrátit podle růstu metadat a délky úklidu; knihovna doporučuje jako výchozí interval 15 minut.
+The command removes metadata for expired cache entries and preserves valid cache entries,
+sessions and locks. Redis expires the values independently. You can shorten the daily
+interval based on how quickly metadata accumulates and how long cleanup takes.
+The library recommends 15 minutes as a starting interval.
 
-Běhy se nepřekrývají (`concurrencyPolicy: Forbid`), úloha má limit 10 minut a při chybě se neopakuje (`backoffLimit: 0`). Výstup uvádí počet zkontrolovaných a odstraněných položek a délku běhu. Dokončené Jobs se automaticky odstraňují po 24 hodinách.
+Runs cannot overlap (`concurrencyPolicy: Forbid`). Each Job has a 10-minute time limit
+and no retries on failure (`backoffLimit: 0`). The output reports how many entries the
+command checked and removed and how long it ran. Kubernetes automatically removes
+finished Jobs after 24 hours.
 
-Po nasazení lze ověřit plán a poslední výsledek:
+After deployment, check the schedule and the result of the latest run.
 
 ```bash
 kubectl --context microk8s -n default get cronjob php-redis-cache-gc

@@ -1,19 +1,25 @@
-K8S update
-------
+# Update MicroK8s
 
-1. update apt
-```
+## Update system packages
+
+```shell
 sudo apt-get update
 sudo apt-get upgrade
 ```
 
-2. Zjisteni aktualni verze microk8s https://microk8s.io/docs/release-notes
-3. Snap refresh `sudo snap refresh`
-4. Update microk8s na posledni verzi
-```
+## Refresh snaps and select a MicroK8s channel
+
+Check the [MicroK8s release notes](https://microk8s.io/docs/release-notes) for the latest version.
+Refresh installed snaps with `sudo snap refresh`.
+
+To update MicroK8s, replace `<CURRENT_VERSION>` with the target release series.
+
+```shell
 sudo snap refresh microk8s --channel=<CURRENT_VERSION>/stable
 ```
-napr. tedy
-```
+
+The following example uses the 1.32 stable channel.
+
+```shell
 sudo snap refresh microk8s --channel=1.32/stable
 ```

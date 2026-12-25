@@ -1,60 +1,59 @@
-# Údržba místa na Raspberry Pi
+# Managing disk space on the Raspberry Pi
 
-Server: `filip@192.168.1.245`, repozitář: `/var/kubedev/kubedev`.
-Na Pi používej aktuální verzi repozitáře po commitu a `git pull`.
+Connect to the Pi using the deployment account and checkout path in your
+[local settings](cluster.local.example.md). Run the commands from the repository
+root. Once changes are available upstream, use `git pull` on the Pi to update the checkout.
 
-## Registry: ruční úklid
-
-Na Pi pod uživatelem `filip`:
+## Manual registry cleanup
 
 ```bash
-cd /var/kubedev/kubedev
-
-# 1. Náhled: vypíše, co ponechá a co smaže. Nic nemění.
+# 1. Preview what the script will keep and delete without making changes.
 ./scripts/cleanup-registry-images.sh
 
-# 2. Po kontrole náhledu: smaže staré verze a uvolní místo.
+# 2. After reviewing the preview, delete old versions and reclaim disk space.
 ./scripts/cleanup-registry-images.sh --apply --garbage-collect
 
-# 3. Kontrola výsledku.
+# 3. Check the results.
 df -h /
 /snap/bin/microk8s kubectl -n container-registry get pods
 ```
 
-Skript maže staré verze pouze z `my-portfolio-tracker-nginx` a
-`my-portfolio-tracker-php`. Ponechává 5 nejnovějších číselných verzí,
-verze používané aktuálními workloady a všechny nečíselné tagy.
-Verze mimo retenci už nemusí být dostupné pro rollback.
+The script deletes old versions only from `my-portfolio-tracker-nginx` and
+`my-portfolio-tracker-php`. It keeps the five most recent numeric versions,
+versions used by current workloads and all non-numeric tags.
+Older versions outside the retention policy may no longer be available for rollback.
 
-Úklid má dva kroky: smazání manifestů odstraní odkazy na staré images;
-**garbage collection potom fyzicky smaže nepoužívaná data z disku**.
-Samotné `--apply` místo neuvolní, pro běžnou údržbu používej oba přepínače.
-Skript sám dočasně zapne read-only, restartuje registry a obnoví zápis.
-Spouštěj ho mimo build/push/deploy; při restartu mohou krátce selhat i pully.
-Registry se zatím automaticky neuklízí. Úklid spouštěj po větším počtu deployů
-nebo když její velikost roste.
+Cleanup runs in two stages. Deleting manifests removes references to old images.
+**Garbage collection then removes unused data from disk.** Use both flags for
+routine maintenance because `--apply` alone does not free disk space.
+The script temporarily switches the registry to read-only mode, restarts it and
+restores write access. Schedule cleanup outside builds, pushes and deployments.
+Even image pulls can briefly fail during the restart.
+Registry cleanup is currently manual. Run it after many deployments or when
+the registry grows.
 
-Dne 27. 10. 2026 tento postup odstranil 59 tagů / 47 manifestů a následně
-5 884 nepoužívaných datových objektů. Registry klesla z asi 109 na 8,3 GiB.
+On 27 October 2026, this procedure removed 59 tags and 47 manifests, followed by
+5,884 unused data objects. Registry disk usage fell from about 109 GiB to 8.3 GiB.
 
-## Lokální cache containerd
+## Local containerd cache
 
-Je oddělená od registry. Při uvedeném úklidu se nemazala a zabírala asi 59 GiB.
-Spravuje ji kubelet; aktuálně spouští úklid při zaplnění disku nad 85 %.
-Není součástí běžného postupu výše. Soubory v `/var/snap` nemaž ručně.
+The containerd cache is separate from the registry. It occupied about 59 GiB
+during the cleanup above and was left untouched. The kubelet manages this cache
+and currently starts cleanup when disk usage exceeds 85%.
+Do not manually delete files under `/var/snap`.
 
-## Databázové zálohy
+## Database backups
 
-Stahování běží ve 03:00 přes `/var/vps-backups/download_backup.sh`.
-Retence ve Filipově crontabu běží ve 04:00 a ponechává posledních 30 dní
-plus jednu zálohu za každý z 12 posledních dostupných měsíců.
-Řádek pro spouštění přímo z repozitáře je v
+The VPS backup downloader listed in the local settings runs at 03:00.
+The retention job runs at 04:00 from the same user's crontab. It keeps the last 30 days
+of backups plus one backup for each of the 12 most recent months with available
+backups. The crontab entry for running the job directly from the repository is in
 [`maintenance/vps-backup-retention.cron`](../maintenance/vps-backup-retention.cron).
 
-Ruční kontrola a případný úklid na Pi:
+To preview the cleanup on the Pi and optionally apply it, run the following commands.
 
 ```bash
-python3 /var/kubedev/kubedev/scripts/cleanup-vps-backups.py
-# Pouze pokud chceš náhled provést:
-python3 /var/kubedev/kubedev/scripts/cleanup-vps-backups.py --apply
+python3 scripts/cleanup-vps-backups.py
+# Run only if you want to apply the changes shown in the preview.
+python3 scripts/cleanup-vps-backups.py --apply
 ```
