@@ -1,0 +1,38 @@
+---
+- name: Select the primary's add-ons in dependency order
+  ansible.builtin.set_fact:
+    pi_core_addons: [dns, hostpath-storage, helm3, metrics-server, dashboard, registry, community, metallb]
+
+- name: Read the current add-on catalog
+  ansible.builtin.import_tasks: status.yml
+
+- name: Stop before enabling anything on top of existing resources
+  ansible.builtin.assert:
+    that:
+      - "('registry' in pi_enabled_addons) == (pi_registry_claim != '')"
+      - "('traefik' in pi_enabled_addons) == (pi_traefik_class != '')"
+      - pi_pool_ranges == ([pi_metallb_ip ~ '-' ~ pi_metallb_ip] if 'metallb' in pi_enabled_addons else [])
+      - "'metallb' in pi_enabled_addons or pi_metallb_ip not in pi_node_ips"
+      - "not pi_other_balancers or ('metallb' in pi_enabled_addons and 'traefik' in pi_enabled_addons)"
+    quiet: true
+    fail_msg: Check existing claims, ingress classes, LoadBalancer services and pools. Reserve a separate address for new MetalLB installations.
+
+- name: Plan only missing add-ons, preserving installation order
+  ansible.builtin.set_fact:
+    pi_pending_addons: "{{ (pi_core_addons + ['traefik']) | reject('in', pi_enabled_addons) | list }}"
+
+- name: Report the plan without exposing network settings
+  ansible.builtin.debug:
+    msg:
+      missing_addons: "{{ pi_pending_addons }}"
+      ingress: >-
+        {{ 'Existing pool shares a node address. Reserve a separate address before adding workers.'
+           if pi_metallb_ip in pi_node_ips else 'Ingress address is separate from node addresses.' }}
+  changed_when: ansible_check_mode and pi_pending_addons | length > 0
+
+- name: Enable missing add-ons one at a time
+  ansible.builtin.include_tasks: enable.yml
+  loop: "{{ pi_pending_addons }}"
+  loop_control:
+    loop_var: pi_addon
+  when: not ansible_check_mode

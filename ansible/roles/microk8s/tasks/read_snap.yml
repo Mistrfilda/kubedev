@@ -1,0 +1,38 @@
+---
+- name: Read all installed MicroK8s revisions from the local snap daemon
+  ansible.builtin.uri:
+    url: http://localhost/v2/snaps?snaps=microk8s&select=all
+    unix_socket: "{{ pi_snapd_socket }}"
+    use_proxy: false
+    use_netrc: false
+    follow_redirects: none
+    timeout: 15
+  register: pi_snap_response
+  check_mode: false
+  changed_when: false
+
+- name: Require an unambiguous snapd response
+  ansible.builtin.assert:
+    that:
+      - pi_snap_response.json.type == 'sync'
+      - pi_snap_response.json['status-code'] == 200
+      - pi_snap_response.json.result | type_debug == 'list'
+      - pi_snap_response.json.result | rejectattr('name', 'equalto', 'microk8s') | list | length == 0
+    quiet: true
+    fail_msg: Could not establish whether MicroK8s is installed.
+
+- name: Separate the active snap from retained revisions
+  ansible.builtin.set_fact:
+    pi_snap_revisions: "{{ pi_snap_response.json.result }}"
+    pi_snap_active: "{{ pi_snap_response.json.result | selectattr('status', 'equalto', 'active') | list }}"
+
+- name: Stop on a disabled snap or a different release, channel or confinement
+  ansible.builtin.assert:
+    that:
+      - pi_snap_active | length == 1
+      - pi_snap_active[0]['tracking-channel'] == pi_microk8s_channel
+      - pi_snap_active[0].version.lstrip('v').split('.')[:2] | join('.') == pi_microk8s_channel.split('/')[0]
+      - pi_snap_active[0].confinement == 'classic'
+    fail_msg: Review the installed snap and channel manually. This play never switches channels or refreshes MicroK8s.
+    quiet: true
+  when: pi_snap_revisions | length > 0

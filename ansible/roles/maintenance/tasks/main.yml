@@ -1,0 +1,35 @@
+---
+- name: Verify that the SSH account owns the maintenance session
+  ansible.builtin.command: id -un
+  register: pi_session
+  failed_when: pi_session.rc != 0 or pi_session.stdout != ansible_user
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Reject symlinks in managed paths on the primary
+  ansible.builtin.command:
+    argv: [realpath, -m, --, "{{ item }}"]
+  loop:
+    - "{{ kubedev_checkout }}"
+    - "{{ pi_host_jobs.monitor.script }}"
+    - "{{ pi_host_jobs.retention.script }}"
+    - "{{ pi_vps_downloader }}"
+  register: pi_real_path
+  failed_when: pi_real_path.rc != 0 or pi_real_path.stdout != item
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Identify existing schedules before preparing files
+  ansible.builtin.import_tasks: schedules.yml
+
+- name: Prepare or verify the public checkout
+  ansible.builtin.import_tasks: checkout.yml
+
+- name: Prepare or verify the private downloader
+  ansible.builtin.import_tasks: downloader.yml
+
+- name: Activate missing schedules only after an explicit selection
+  ansible.builtin.include_tasks: activate.yml
+  when: not pi_prepare_files

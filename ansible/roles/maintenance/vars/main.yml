@@ -1,0 +1,22 @@
+---
+pi_downloader_source: "{{ playbook_dir }}/private-scripts/download-vps-backups.sh"
+pi_backup_dir: "{{ pi_vps_downloader | dirname }}"
+pi_retention_args: "{{ '' if pi_backup_dir == '/var/vps-backups' else ' --backup-dir ' ~ pi_backup_dir }}"
+pi_host_jobs:
+  monitor:
+    minute: '*/5'
+    hour: '*'
+    script: "{{ kubedev_checkout }}/scripts/consumers-monitoring.sh"
+    command: "sh {{ kubedev_checkout }}/scripts/consumers-monitoring.sh"
+  download:
+    minute: '0'
+    hour: '3'
+    script: "{{ pi_vps_downloader }}"
+    command: "sh {{ pi_vps_downloader }}"
+  retention:
+    minute: '0'
+    hour: '4'
+    script: "{{ kubedev_checkout }}/scripts/cleanup-vps-backups.py"
+    command: >-
+      /usr/bin/python3 {{ kubedev_checkout }}/scripts/cleanup-vps-backups.py{{ pi_retention_args }}
+      --apply 2>&1 | /usr/bin/logger -t kubedev-vps-backup-retention

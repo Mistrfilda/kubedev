@@ -1,0 +1,11 @@
+---
+- name: Collect existing resources before deciding what can be enabled
+  ansible.builtin.import_tasks: inspect.yml
+
+- name: Reconcile the primary's MicroK8s add-ons
+  ansible.builtin.import_tasks: addons.yml
+  vars:
+    pi_microk8s_bin: "{{ microk8s }}"
+
+- name: Verify the enabled infrastructure
+  ansible.builtin.import_tasks: verify.yml

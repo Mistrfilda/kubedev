@@ -1,0 +1,34 @@
+---
+- name: Read the time zone, NTP provider status and clock synchronization
+  ansible.builtin.command: timedatectl show -p Timezone -p CanNTP -p NTP -p NTPSynchronized
+  register: pi_clock
+  changed_when: false
+  check_mode: false
+
+- name: Require an existing time service and a valid target time zone
+  ansible.builtin.assert:
+    that:
+      - "'CanNTP=yes' in pi_clock.stdout_lines"
+      - pi_timezone is match('^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$')
+    fail_msg: Check pi_timezone and the time synchronization provider recognized by timedatectl.
+    quiet: true
+
+- name: Verify that the requested time zone exists
+  ansible.builtin.command:
+    argv: [test, -f, "/usr/share/zoneinfo/{{ pi_timezone }}"]
+  changed_when: false
+  check_mode: false
+
+- name: Require the Pi firmware partition to be mounted
+  ansible.builtin.command: findmnt --mountpoint /boot/firmware --types vfat --noheadings --output FSTYPE
+  changed_when: false
+  check_mode: false
+
+- name: Read the active cgroup v2 controllers
+  ansible.builtin.command: cat /sys/fs/cgroup/cgroup.controllers
+  register: pi_controllers
+  changed_when: false
+  check_mode: false
+
+- name: Check the saved kernel parameters
+  ansible.builtin.import_tasks: inspect_cmdline.yml

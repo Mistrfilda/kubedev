@@ -1,0 +1,38 @@
+---
+- name: Find node addresses and existing resources that must be preserved
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['get'] + item }}"
+  loop:
+    - [nodes, -o, 'jsonpath={.items[*].status.addresses[?(@.type=="InternalIP")].address}']
+    - [pvc, registry-claim, -n, container-registry, --ignore-not-found, -o, name]
+    - [ingressclass, traefik, --ignore-not-found, -o, name]
+    - [crd, ipaddresspools.metallb.io, --ignore-not-found, -o, name]
+    - [services, -A, -o, 'jsonpath={range .items[?(@.spec.type=="LoadBalancer")]}{.metadata.namespace}/{.metadata.name}{" "}{end}']
+  register: pi_resources
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Inspect all MetalLB pools when the API exists
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['get', 'ipaddresspools.metallb.io', '-A', '-o', 'jsonpath={.items[*].spec.addresses[*]}'] }}"
+  register: pi_pools
+  when: pi_resources.results[3].stdout | length > 0
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Keep private addresses out of the add-on report
+  ansible.builtin.set_fact:
+    pi_node_ips: "{{ pi_resources.results[0].stdout.split() }}"
+    pi_registry_claim: "{{ pi_resources.results[1].stdout }}"
+    pi_traefik_class: "{{ pi_resources.results[2].stdout }}"
+    pi_pool_ranges: "{{ (pi_pools.stdout | default('')).split() }}"
+    pi_other_balancers: "{{ pi_resources.results[4].stdout.split() | difference(['traefik/traefik']) }}"
+  no_log: true
+
+- name: Require live node addresses before checking the pool
+  ansible.builtin.assert:
+    that: pi_node_ips | length > 0
+    fail_msg: Could not identify the node addresses.
+    quiet: true

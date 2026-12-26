@@ -1,0 +1,3 @@
+---
+pi_certs_dir: /var/snap/microk8s/current/args/certs.d
+pi_registry_group: microk8s

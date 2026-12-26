@@ -1,0 +1,14 @@
+---
+- name: Require separate paths safe for unquoted cron arguments and a public repository
+  vars:
+    safe_path: '^(/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*){2,}$'
+  ansible.builtin.assert:
+    that:
+      - kubedev_repository is defined and kubedev_repository is match('^https://github\.com/[a-zA-Z0-9_-]+/kubedev\.git$')
+      - kubedev_checkout is match(safe_path)
+      - pi_vps_downloader is defined and pi_vps_downloader is match(safe_path)
+      - pi_vps_downloader.endswith('.sh')
+      - not pi_vps_downloader.startswith(kubedev_checkout + '/')
+      - not (kubedev_checkout + '/').startswith((pi_vps_downloader | dirname) + '/')
+    fail_msg: Check the GitHub clone URL, checkout and private downloader location in the inventory.
+    quiet: true

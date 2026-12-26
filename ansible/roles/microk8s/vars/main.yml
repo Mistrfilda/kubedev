@@ -1,0 +1,3 @@
+---
+pi_snapd_socket: /run/snapd.socket
+pi_snap_data: /var/snap/microk8s

@@ -1,0 +1,35 @@
+---
+- name: Require this run to have validated a real SSH target
+  ansible.builtin.assert:
+    that:
+      - hostvars['localhost'].pi_inventory_validated | default(false)
+      - ansible_connection == 'ssh'
+      - not ansible_host.lower().rstrip('.').endswith('.invalid')
+    quiet: true
+    fail_msg: Use the private inventory and run the complete playbook without a limit.
+
+- name: Read only the platform and distribution facts
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', platform, distribution]
+    filter:
+      - ansible_hostname
+      - ansible_architecture
+      - ansible_userspace_bits
+      - ansible_distribution
+      - ansible_distribution_major_version
+  no_log: true
+
+- name: Verify the expected hostname and 64-bit Debian platform
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.hostname == k8s_node_name
+      - ansible_facts.architecture == 'aarch64'
+      - ansible_facts.userspace_bits == '64'
+      - ansible_facts.distribution == 'Debian'
+    quiet: true
+    fail_msg: Check the target hostname, OS and architecture before continuing.
+
+- name: Verify Raspberry Pi hardware
+  ansible.builtin.command: grep -aq '^Raspberry Pi' /proc/device-tree/model
+  changed_when: false
+  check_mode: false

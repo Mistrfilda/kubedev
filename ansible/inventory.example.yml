@@ -1,0 +1,20 @@
+---
+all:
+  children:
+    pi_cluster:
+      vars:
+        pi_registry: node-a.example.invalid:32000
+        pi_metallb_ip: 192.0.2.50
+      children:
+        primary:
+          hosts:
+            pi_a:
+              ansible_host: node-a.example.invalid
+              ansible_user: operator
+              k8s_node_name: node-a
+              kubedev_checkout: /srv/kubedev
+              kubedev_repository: https://github.com/example/kubedev.git
+              pi_vps_downloader: /srv/vps-backups/download-vps-backups.sh
+              k8s_context: microk8s
+        workers:
+          hosts: {}

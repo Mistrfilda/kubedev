@@ -1,0 +1,37 @@
+---
+- name: Require a regular boot file
+  ansible.builtin.stat:
+    path: "{{ pi_cmdline_path }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  register: pi_cmdline
+  failed_when: not pi_cmdline.stat.isreg | default(false)
+
+# Only send the missing flags back to the controller. Leave other boot arguments on the Pi.
+- name: Check for one boot line, one root device and unambiguous memory settings
+  ansible.builtin.command:
+    expand_argument_vars: false
+    argv:
+      - awk
+      - |
+        {
+          if ($0 ~ /\r/) invalid++
+          for (i = 1; i <= NF; i++) {
+            if ($i ~ /^root=.+/) roots++
+            if ($i == "cgroup_enable=memory") enabled++
+            if ($i ~ /^cgroup_enable=.*memory/ && $i != "cgroup_enable=memory") invalid++
+            if ($i == "cgroup_memory=1") memory++
+            if ($i ~ /^cgroup_memory=/ && $i != "cgroup_memory=1") invalid++
+            if ($i ~ /^cgroup_disable=/ || $i == "--" || $i ~ /^#/) invalid++
+          }
+        }
+        END {
+          if (NR != 1 || roots != 1 || invalid || enabled > 1 || memory > 1) exit 1
+          if (!enabled) print "cgroup_enable=memory"
+          if (!memory) print "cgroup_memory=1"
+        }
+      - "{{ pi_cmdline_path }}"
+  register: pi_missing_flags
+  changed_when: false
+  check_mode: false

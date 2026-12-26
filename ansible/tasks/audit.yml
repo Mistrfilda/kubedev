@@ -1,0 +1,58 @@
+---
+- name: Read the checkout revision
+  ansible.builtin.command:
+    argv: [git, -C, "{{ kubedev_checkout }}", rev-parse, --short, HEAD]
+  register: checkout
+  no_log: true
+  changed_when: false
+  check_mode: false
+
+- name: Confirm the Kubernetes context and primary node
+  ansible.builtin.import_tasks: cluster_identity.yml
+
+- name: Read the enabled MicroK8s add-ons
+  ansible.builtin.command:
+    argv: ["{{ microk8s }}", status]
+  register: cluster_status
+  no_log: true
+  changed_when: false
+  check_mode: false
+
+- name: Inspect system services, storage and the installed snap
+  ansible.builtin.command:
+    argv: "{{ item.argv }}"
+  loop:
+    - label: Clock
+      argv: [timedatectl, show, -p, Timezone, -p, NTPSynchronized]
+    - label: Cron service
+      argv: [systemctl, is-active, cron]
+    - label: Cgroup v2 controllers
+      argv: [cat, /sys/fs/cgroup/cgroup.controllers]
+    - label: Root filesystem
+      argv: [df, -h, '--output=fstype,size,avail,pcent', /]
+    - label: MicroK8s
+      argv: [snap, list, microk8s]
+    - label: Persistent volumes
+      argv: "{{ kubectl + ['get', 'pv', '-o', columns] }}"
+  vars:
+    columns: >-
+      {{ 'custom-columns=PV:.metadata.name,NS:.spec.claimRef.namespace,PVC:.spec.claimRef.name,'
+         ~ 'STATE:.status.phase,CLASS:.spec.storageClassName,POLICY:.spec.persistentVolumeReclaimPolicy' }}
+  loop_control:
+    label: "{{ item.label }}"
+  register: observations
+  changed_when: false
+  check_mode: false
+
+- name: Report the baseline for comparison with docs/cluster.md
+  vars:
+    enabled: "{{ cluster_status.stdout.split('enabled:')[-1].split('disabled:')[0] }}"
+  ansible.builtin.debug:
+    msg:
+      debian: "{{ ansible_facts.distribution_major_version }}"
+      checkout_revision: "{{ checkout.stdout }}"
+      enabled_addons: "{{ enabled | regex_findall('(?m)^ +([a-z0-9-]+) +') }}"
+      expected_channel: "{{ pi_microk8s_channel }}"
+      observations: >-
+        {{ dict(observations.results | map(attribute='item.label')
+                | zip(observations.results | map(attribute='stdout_lines'))) }}

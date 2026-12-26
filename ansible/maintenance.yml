@@ -1,0 +1,33 @@
+---
+- name: Validate the inventory before connecting
+  ansible.builtin.import_playbook: validate.yml
+
+- name: Prepare the primary checkout and host maintenance
+  hosts: primary
+  gather_facts: false
+  become: false
+  vars:
+    microk8s: /snap/bin/microk8s
+    kubectl: ["{{ microk8s }}", kubectl, "--context={{ k8s_context }}", --request-timeout=15s]
+    pi_prepare_files: "{{ pi_enable_jobs is undefined and pi_enable_retention is undefined }}"
+  pre_tasks:
+    - name: Require a preview or exactly one operation for this primary
+      vars:
+        targets: "{{ [pi_prepare_maintenance, pi_enable_jobs, pi_enable_retention] | select('defined') | list }}"
+      ansible.builtin.assert:
+        that: targets == [inventory_hostname] or (ansible_check_mode and targets == [])
+        fail_msg: Preview with --check and select one operation using the primary alias.
+        quiet: true
+
+    - name: Require separate paths safe for unquoted cron arguments and a public repository
+      ansible.builtin.import_tasks: tasks/maintenance_settings.yml
+
+    - name: Confirm the host identity
+      ansible.builtin.import_tasks: tasks/identity.yml
+
+    - name: Verify the running cluster before activating schedules
+      ansible.builtin.import_tasks: tasks/cluster_identity.yml
+      when: not pi_prepare_files
+
+  roles:
+    - maintenance

@@ -1,0 +1,44 @@
+---
+# Classify jobs on the Pi. Keep unrelated crontab entries off the controller.
+- name: Compare existing user jobs with the expected schedules
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter }}"
+      - -IB
+      - -c
+      - |
+        import json, os, re, subprocess, sys
+        result = subprocess.run(["crontab", "-l"], text=True, capture_output=True)
+        if result.returncode and not (result.returncode == 1 and
+                re.fullmatch(r"no crontab for \S+", result.stderr.strip())):
+            sys.exit(1)
+        lines = [line.strip() for line in result.stdout.splitlines()]
+        states = {}
+        for key, job in json.load(sys.stdin).items():
+            expected = f"{job['minute']} {job['hour']} * * * {job['command']}".split()
+            marker = "#Ansible: kubedev " + key
+            matches = [line.split() for line in lines if os.path.basename(job["script"]) in line]
+            if matches == [expected]:
+                states[key] = "active"
+            elif matches or marker in lines:
+                states[key] = "conflict"
+            else:
+                states[key] = "missing"
+        print(json.dumps(states))
+    stdin: "{{ pi_host_jobs | to_json }}"
+  environment:
+    LC_ALL: C
+  register: pi_cron_probe
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Report only the status of the three maintenance jobs
+  ansible.builtin.set_fact:
+    pi_job_status: "{{ pi_cron_probe.stdout | from_json }}"
+
+- name: Preserve existing schedules and refuse ambiguous entries
+  ansible.builtin.assert:
+    that: "'conflict' not in pi_job_status.values()"
+    success_msg: "Current schedules {{ pi_job_status }}"
+    fail_msg: "Check duplicate, disabled or customized jobs manually. {{ pi_job_status }}"

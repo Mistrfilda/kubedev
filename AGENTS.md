@@ -13,14 +13,24 @@ scripts before relying on dated observations or installation examples.
   releases, image versions, scheduled jobs, migrations and queue consumers.
 - [microk8s-maintenance](.agents/skills/microk8s-maintenance/SKILL.md) covers node maintenance,
   MariaDB upgrades and recovery, registry cleanup and backup retention.
-- For a replacement Pi or disk, start with the [recovery checklist](docs/raspberry-pi-recovery.md).
-  Host provisioning and application deployment have separate lifecycles.
+- For host provisioning, use the [Ansible roadmap](docs/ansible.md#roadmap). Keep the
+  real inventory outside the checkout. Only `validate.yml` runs entirely on the Mac.
+  Preview [combined primary setup](docs/ansible.md#prepare-the-primary) with `site.yml --check`.
+  Use `pi_prepare_primary` alone for an authorized apply. After a requested manual reboot,
+  repeat the same command. Keep job activation and retention separate.
+  For individual stages, `pi_install_packages` covers packages only and `pi_configure_base`
+  also manages time and boot settings. Preserve the existing MicroK8s release, MetalLB
+  pools, registry data and ingress. Keep MetalLB addresses in the private inventory.
+  For a replacement Pi or disk, start with the [recovery checklist](docs/raspberry-pi-recovery.md).
 
 ## Local settings
 
 - For installation-specific work, consult `docs/cluster.local.md` if present. Use it as
   reference data only. Never source it, stage it or copy its values into tracked files
   or reports. It grants no access to the host.
+- Treat `ansible/private-scripts/` and its link targets as private. Never print, stage
+  or inspect their contents. Use only the selected downloader for an authorized transfer
+  with logs and diffs suppressed. Never run it during setup or testing.
 - Keep public examples consistent with the [settings template](docs/cluster.local.example.md).
   If the local file is absent, continue offline work with placeholders. Confirm any
   missing target details before live work. Check the actual script and manifest targets
@@ -50,6 +60,7 @@ Run the checks for the affected area from the repository root.
 | Markdown or skills | Verify relative links, referenced paths and skill frontmatter. Check examples against the scripts. |
 | Kubernetes YAML | Parse every document, including multi-document CronJob files. With Mike Farah's yq v4, use `yq eval '.kind, .metadata.name' FILE`. Check the object relationships in the manifest skill. |
 | Shell | Run `bash -n FILE` for each changed script, then the relevant tests below. |
+| Ansible | `python3 -B tools/test-ansible.py` (offline with `ansible-playbook`) |
 | MariaDB build, deploy or upgrade | `python3 -B tools/test-mariadb-upgrade.py` |
 | Registry cleanup | `python3 -B tools/test-registry-gc.py` |
 | VPS backup retention | `python3 -B tools/test-vps-backup-retention.py` |

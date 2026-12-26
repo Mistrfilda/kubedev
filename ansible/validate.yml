@@ -1,0 +1,58 @@
+---
+- name: Validate the Pi inventory locally
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    primary_hosts: "{{ groups.get('primary', []) }}"
+    worker_hosts: "{{ groups.get('workers', []) }}"
+    nodes: "{{ primary_hosts + worker_hosts }}"
+  tasks:
+    - name: Require exactly one primary and distinct workers under pi_cluster
+      ansible.builtin.assert:
+        that:
+          - primary_hosts | length == 1
+          - primary_hosts | intersect(worker_hosts) | length == 0
+          - groups.get('pi_cluster', []) | sort == nodes | sort
+          - nodes | intersect(['localhost', '127.0.0.1', '::1']) | length == 0
+        quiet: true
+        fail_msg: Check pi_cluster membership and the primary and workers groups.
+
+    - name: Require explicit SSH settings and node names
+      ansible.builtin.assert:
+        that:
+          - hostvars[item].ansible_host is string
+          - hostvars[item].ansible_host is match('^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$')
+          - hostvars[item].ansible_host | lower != 'localhost'
+          - hostvars[item].ansible_host is not match('^(0|127)\.')
+          - hostvars[item].ansible_host is not match('^[0-9.]+$') or hostvars[item].ansible_host is match(ipv4)
+          - hostvars[item].ansible_user is string
+          - hostvars[item].ansible_user is match('^[a-z_][a-z0-9_-]*$')
+          - hostvars[item].k8s_node_name is string
+          - hostvars[item].k8s_node_name is match('^[a-z0-9]([a-z0-9-]*[a-z0-9])?$')
+        quiet: true
+        fail_msg: "Check ansible_host, ansible_user and k8s_node_name for {{ item }}."
+      vars:
+        octet: '(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
+        ipv4: '^({{ octet }}\.){3}{{ octet }}$'
+      loop: "{{ nodes }}"
+
+    - name: Check unique targets and the primary checkout and context
+      vars:
+        main: "{{ hostvars[primary_hosts[0]] }}"
+      ansible.builtin.assert:
+        that:
+          - nodes | map('extract', hostvars, 'ansible_host') | unique | length == nodes | length
+          - nodes | map('extract', hostvars, 'k8s_node_name') | unique | length == nodes | length
+          - main.kubedev_checkout is string
+          - main.kubedev_checkout is match('^/[^/].*')
+          - main.k8s_context is string
+          - main.k8s_context | trim | length > 0
+        quiet: true
+        fail_msg: Check for duplicate targets, a missing absolute checkout path or an empty context.
+        success_msg: "Primary {{ primary_hosts[0] }}, workers {{ worker_hosts | join(', ') or 'none' }}."
+
+    - name: Record successful validation for this run
+      ansible.builtin.set_fact:
+        pi_inventory_validated: true

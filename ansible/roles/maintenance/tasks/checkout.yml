@@ -1,0 +1,86 @@
+---
+- name: Inspect the deployment checkout
+  ansible.builtin.stat:
+    path: "{{ kubedev_checkout }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  register: pi_checkout
+  no_log: true
+
+- name: Prevent an initial clone from reactivating a scheduled script
+  ansible.builtin.assert:
+    that:
+      - pi_checkout.stat.isdir if pi_checkout.stat.exists else pi_prepare_files
+      - pi_checkout.stat.exists or (pi_job_status.monitor == 'missing' and pi_job_status.retention == 'missing')
+    fail_msg: Check the deployment directory and pause any monitoring and retention jobs before restoring a missing checkout.
+    quiet: true
+
+- name: Prepare or verify the maintenance checkout as the deployment account
+  no_log: true
+  diff: false
+  block:
+    - name: Preview the initial clone without contacting the Git host
+      ansible.builtin.debug:
+        msg: Would create the checkout and clone the public repository.
+      changed_when: true
+      when: not pi_checkout.stat.exists and ansible_check_mode
+
+    - name: Bootstrap only a missing checkout
+      when: not pi_checkout.stat.exists and pi_prepare_files and not ansible_check_mode
+      block:
+        - name: Create the destination and missing parents without changing existing parents
+          ansible.builtin.file:
+            path: "{{ kubedev_checkout }}"
+            state: directory
+            owner: "{{ ansible_user }}"
+            mode: '0750'
+          become: true
+
+        - name: Clone the public repository without submodules or interactive authentication
+          ansible.builtin.git:
+            repo: "{{ kubedev_repository }}"
+            dest: "{{ kubedev_checkout }}"
+            update: false
+            force: false
+            recursive: false
+          environment:
+            GIT_TERMINAL_PROMPT: '0'
+            GIT_CONFIG_GLOBAL: /dev/null
+            GIT_CONFIG_NOSYSTEM: '1'
+
+    - name: Verify the checkout without updating it
+      when: pi_checkout.stat.exists or not ansible_check_mode
+      check_mode: false
+      block:
+        - name: Require the expected Git root
+          ansible.builtin.command:
+            argv: [git, -C, "{{ kubedev_checkout }}", rev-parse, --show-toplevel]
+          register: pi_git_root
+          changed_when: false
+          failed_when: pi_git_root.rc != 0 or pi_git_root.stdout != kubedev_checkout
+
+        - name: Require both maintenance scripts in the Git index
+          ansible.builtin.command:
+            chdir: "{{ kubedev_checkout }}"
+            cmd: git ls-files --error-unmatch -- scripts/consumers-monitoring.sh scripts/cleanup-vps-backups.py
+          changed_when: false
+
+        - name: Reject missing scripts and symbolic links in the working tree
+          ansible.builtin.stat:
+            path: "{{ kubedev_checkout }}/{{ item }}"
+            follow: false
+            get_checksum: false
+            get_mime: false
+          loop: [scripts, scripts/consumers-monitoring.sh, scripts/cleanup-vps-backups.py]
+          register: pi_script
+          failed_when: >-
+            not (pi_script.stat.exists and
+                 (pi_script.stat.isdir if item == 'scripts' else pi_script.stat.isreg and pi_script.stat.readable))
+
+        - name: Require clean tracked scripts before activating cron jobs
+          ansible.builtin.command:
+            chdir: "{{ kubedev_checkout }}"
+            cmd: git diff --quiet --no-ext-diff HEAD -- scripts/consumers-monitoring.sh scripts/cleanup-vps-backups.py
+          changed_when: false
+          when: not pi_prepare_files

@@ -1,0 +1,11 @@
+---
+- name: Require the intended registry port and one private MetalLB address
+  ansible.builtin.assert:
+    that:
+      - pi_registry is defined and pi_registry.endswith(':32000')
+      - pi_metallb_ip is defined and pi_metallb_ip is string
+      - pi_metallb_ip is match('^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)')
+      - pi_metallb_ip is match('^[1-9][0-9]{0,2}(\.(0|[1-9][0-9]{0,2})){3}$')
+      - pi_metallb_ip.split('.') | map('int') | max < 256
+    quiet: true
+    fail_msg: Check pi_registry and pi_metallb_ip in the private inventory.

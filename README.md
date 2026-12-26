@@ -4,6 +4,7 @@ Kubernetes manifests and maintenance scripts for My Portfolio Tracker and its su
 services on a single-node MicroK8s cluster running on a Raspberry Pi 5.
 
 - The [cluster overview](docs/cluster.md) covers networking, storage and scheduled tasks on the Pi and in Kubernetes.
+- [Run Ansible from the Mac](ansible/README.md) or track the [Pi and storage roadmap](docs/ansible.md#roadmap).
 - The [Raspberry Pi recovery checklist](docs/raspberry-pi-recovery.md) explains how to prepare for a board or disk failure.
 - [AGENTS.md](AGENTS.md) lists the repository's coding agent skills and local checks.
 

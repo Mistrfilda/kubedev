@@ -1,0 +1,12 @@
+---
+- name: Append missing memory flags to the existing kernel line and keep a backup
+  ansible.builtin.lineinfile:
+    path: "{{ pi_cmdline_path }}"
+    regexp: '^(.+)$'
+    backrefs: true
+    line: '\g<1> {{ pi_missing_flags.stdout_lines | join(" ") }}'
+    backup: true
+  become: "{{ not ansible_check_mode }}"
+  diff: false
+  no_log: true
+  when: pi_missing_flags.stdout_lines | length > 0

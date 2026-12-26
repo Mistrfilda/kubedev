@@ -1,0 +1,93 @@
+---
+- name: Validate the inventory before connecting
+  ansible.builtin.import_playbook: validate.yml
+
+- name: Prepare the primary Pi and verify the resulting installation
+  hosts: primary
+  gather_facts: false
+  become: false
+  vars:
+    microk8s: /snap/bin/microk8s
+    kubectl: ["{{ microk8s }}", kubectl, "--context={{ k8s_context }}", --request-timeout=15s]
+    pi_prepare_files: true
+  pre_tasks:
+    - name: Require a preview or an explicit primary without individual stage switches
+      ansible.builtin.assert:
+        that:
+          - pi_prepare_primary == inventory_hostname if pi_prepare_primary is defined else ansible_check_mode
+          - pi_install_packages is undefined and pi_configure_base is undefined
+          - pi_install_microk8s is undefined and pi_enable_addons is undefined
+          - pi_prepare_maintenance is undefined and pi_prepare_files is true
+          - pi_enable_jobs is undefined and pi_enable_retention is undefined
+        fail_msg: Preview with --check and use only pi_prepare_primary with the primary alias to apply.
+        quiet: true
+
+    - name: Validate MicroK8s settings
+      ansible.builtin.import_tasks: tasks/microk8s_settings.yml
+
+    - name: Validate add-on settings
+      ansible.builtin.import_tasks: tasks/addon_settings.yml
+
+    - name: Validate checkout and downloader settings
+      ansible.builtin.import_tasks: tasks/maintenance_settings.yml
+
+    - name: Confirm the host identity
+      ansible.builtin.import_tasks: tasks/identity.yml
+
+  tasks:
+    - name: Prepare packages, the system clock and memory cgroups
+      ansible.builtin.include_role:
+        name: pi_base
+
+    - name: Stop before MicroK8s if boot settings require attention
+      when: pi_missing_flags.stdout_lines | length > 0 or 'memory' not in pi_controllers.stdout.split()
+      block:
+        - name: Explain how to resume after a manual reboot
+          ansible.builtin.debug:
+            msg: >-
+              {{ 'Apply the reviewed boot settings first.' if ansible_check_mode and pi_missing_flags.stdout_lines else
+                 'Check the saved boot settings and the active memory controller.' }}
+              After a manual reboot, rerun site.yml to continue.
+        - ansible.builtin.meta: end_play
+
+    - name: Defer MicroK8s until the base prerequisites exist on the Pi
+      when: ansible_check_mode and (pi_packages is changed or 'NTPSynchronized=yes' not in pi_clock.stdout_lines)
+      block:
+        - ansible.builtin.debug:
+            msg: Preview stopped at base setup. Install the required packages and verify clock synchronization before continuing.
+        - ansible.builtin.meta: end_play
+
+    - name: Install MicroK8s and verify access
+      ansible.builtin.include_role:
+        name: microk8s
+
+    - name: Defer cluster checks until the SSH account has access
+      when: ansible_check_mode and (pi_snap_active | length == 0 or pi_admin is changed)
+      block:
+        - ansible.builtin.debug:
+            msg: Preview stopped at MicroK8s setup. Repeat after installation and group membership take effect.
+        - ansible.builtin.meta: end_play
+
+    - name: Verify the cluster identity before configuring the registry and add-ons
+      ansible.builtin.import_tasks: tasks/cluster_identity.yml
+
+    - name: Configure the registry client
+      ansible.builtin.include_role:
+        name: registry_client
+
+    - name: Prepare and verify primary add-ons
+      ansible.builtin.include_role:
+        name: primary
+
+    - name: Prepare maintenance files without scheduling jobs
+      ansible.builtin.include_role:
+        name: maintenance
+
+    - name: Defer the audit until the checkout exists
+      ansible.builtin.debug:
+        msg: Preview complete. Repeat after cloning the checkout to include the final audit.
+      when: ansible_check_mode and not pi_checkout.stat.exists
+
+    - name: Audit the prepared primary
+      ansible.builtin.include_tasks: tasks/audit.yml
+      when: not ansible_check_mode or pi_checkout.stat.exists

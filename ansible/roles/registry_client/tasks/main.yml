@@ -1,0 +1,80 @@
+---
+- name: Trust only the selected LAN registry for pulls and tag resolution
+  vars:
+    registry_dir: "{{ pi_certs_dir }}/{{ pi_registry }}"
+    registry_file: "{{ registry_dir }}/hosts.toml"
+    registry_toml: |
+      server = "http://{{ pi_registry }}"
+
+      [host."http://{{ pi_registry }}"]
+      capabilities = ["pull", "resolve"]
+  block:
+    - name: Inspect the containerd registry paths without following links
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: false
+        get_checksum: false
+        get_mime: false
+      loop:
+        - "{{ pi_certs_dir }}"
+        - "{{ registry_dir }}"
+        - "{{ registry_file }}"
+      register: registry_paths
+      no_log: true
+
+    - name: Reject unexpected registry paths
+      ansible.builtin.assert:
+        that:
+          - registry_paths.results[0].stat.isdir | default(false)
+          - not registry_paths.results[1].stat.exists or registry_paths.results[1].stat.isdir
+          - not registry_paths.results[2].stat.exists or registry_paths.results[2].stat.isreg
+        fail_msg: Check the MicroK8s certs.d directory and remove any ambiguity about the registry paths.
+        quiet: true
+
+    - name: Create the endpoint directory only if absent
+      ansible.builtin.file:
+        path: "{{ registry_dir }}"
+        state: directory
+        group: "{{ pi_registry_group }}"
+        mode: '0770'
+      become: "{{ not ansible_check_mode }}"
+      when: not registry_paths.results[1].stat.exists
+      no_log: true
+
+    - name: Create missing registry settings without overwriting local configuration
+      ansible.builtin.copy:
+        content: "{{ registry_toml }}"
+        dest: "{{ registry_file }}"
+        force: false
+        group: "{{ pi_registry_group }}"
+        mode: '0660'
+      become: "{{ not ansible_check_mode }}"
+      when: not registry_paths.results[2].stat.exists
+      no_log: true
+      diff: false
+
+    - name: Compare parsed TOML on the Pi without returning file contents
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_python_interpreter }}"
+          - -IB
+          - -c
+          - |
+            import sys, tomllib
+            with open(sys.argv[1], "rb") as source:
+                sys.exit(tomllib.load(source) != tomllib.loads(sys.stdin.read()))
+          - "{{ registry_file }}"
+        stdin: "{{ registry_toml }}"
+      register: registry_match
+      when: registry_paths.results[2].stat.exists or not ansible_check_mode
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      no_log: true
+
+    - name: Stop if the registry differs from the intended HTTP endpoint or capabilities
+      ansible.builtin.assert:
+        that: registry_match.rc == 0
+        fail_msg: Review the existing hosts.toml on the Pi. Ansible preserves custom registry settings.
+        quiet: true
+      when: registry_match is not skipped

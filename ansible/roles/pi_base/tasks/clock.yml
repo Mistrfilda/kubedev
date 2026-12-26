@@ -1,0 +1,39 @@
+---
+- name: Preview the time zone and NTP settings
+  ansible.builtin.debug:
+    msg:
+      current: "{{ pi_clock.stdout_lines }}"
+      target_zone: "{{ pi_timezone }}"
+      target_ntp: enabled
+      synchronization: >-
+        {{ 'Clock synchronized.' if 'NTPSynchronized=yes' in pi_clock.stdout_lines
+           else 'Clock not synchronized. Check the time provider and network before proceeding.' }}
+  changed_when: >-
+    'Timezone=' + pi_timezone not in pi_clock.stdout_lines or
+    'NTP=yes' not in pi_clock.stdout_lines
+  when: ansible_check_mode
+
+- name: Apply and verify clock settings
+  when: not ansible_check_mode
+  block:
+    - name: Set the time zone for host schedules
+      ansible.builtin.command:
+        argv: [timedatectl, set-timezone, "{{ pi_timezone }}"]
+      become: true
+      when: "'Timezone=' + pi_timezone not in pi_clock.stdout_lines"
+
+    - name: Enable the installed time synchronization provider
+      ansible.builtin.command: timedatectl set-ntp true
+      become: true
+      when: "'NTP=yes' not in pi_clock.stdout_lines"
+
+    - name: Verify the configured time zone and wait for clock synchronization
+      ansible.builtin.command: timedatectl show -p Timezone -p NTP -p NTPSynchronized
+      register: pi_clock_after
+      changed_when: false
+      until:
+        - "'Timezone=' + pi_timezone in pi_clock_after.stdout_lines"
+        - "'NTP=yes' in pi_clock_after.stdout_lines"
+        - "'NTPSynchronized=yes' in pi_clock_after.stdout_lines"
+      retries: 12
+      delay: 5

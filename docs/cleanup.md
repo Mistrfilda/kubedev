@@ -44,16 +44,20 @@ Do not manually delete files under `/var/snap`.
 
 ## Database backups
 
-The VPS backup downloader listed in the local settings runs at 03:00.
-The retention job runs at 04:00 from the same user's crontab. It keeps the last 30 days
-of backups plus one backup for each of the 12 most recent months with available
-backups. The crontab entry for running the job directly from the repository is in
-[`maintenance/vps-backup-retention.cron`](../maintenance/vps-backup-retention.cron).
+The VPS downloader runs at 03:00. At 04:00, retention keeps the last 30 calendar days
+and one backup per database for each of the 12 most recent months with backups.
+Manage both jobs through [Ansible](ansible.md#prepare-host-maintenance).
+The [sample crontab entry](../maintenance/vps-backup-retention.cron) is for reference only.
+Installing it alongside the managed job would run retention twice.
 
-To preview the cleanup on the Pi and optionally apply it, run the following commands.
+On the Pi, preview retention using the directory that contains `pi_vps_downloader`.
+Replace the [example inventory](../ansible/inventory.example.yml) path with your own.
 
 ```bash
-python3 scripts/cleanup-vps-backups.py
-# Run only if you want to apply the changes shown in the preview.
-python3 scripts/cleanup-vps-backups.py --apply
+python3 scripts/cleanup-vps-backups.py --backup-dir /srv/vps-backups --verbose
 ```
+
+Confirm the directory and `DRY RUN` mode, then review the `KEEP` and `DELETE` entries
+for each database before enabling the scheduled job. For a manual cleanup, add
+`--apply` to the same command only after reviewing the preview. The scheduled job
+also uses `--apply` to delete files.

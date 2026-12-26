@@ -1,0 +1,17 @@
+---
+- name: Validate the inventory before connecting
+  ansible.builtin.import_playbook: validate.yml
+
+- name: Inspect the existing primary without changing configuration
+  hosts: primary
+  gather_facts: false
+  become: false
+  vars:
+    microk8s: /snap/bin/microk8s
+    kubectl: ["{{ microk8s }}", kubectl, "--context={{ k8s_context }}", --request-timeout=15s]
+  tasks:
+    - name: Confirm the host identity
+      ansible.builtin.import_tasks: tasks/identity.yml
+
+    - name: Inspect the prepared primary
+      ansible.builtin.import_tasks: tasks/audit.yml

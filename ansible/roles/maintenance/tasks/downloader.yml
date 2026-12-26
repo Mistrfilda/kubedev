@@ -1,0 +1,75 @@
+---
+- name: Check the selected file on the Mac without loading its contents
+  ansible.builtin.stat:
+    path: "{{ pi_downloader_source }}"
+    follow: true
+    get_checksum: false
+    get_mime: false
+  delegate_to: localhost
+  become: false
+  vars:
+    ansible_python_interpreter: "{{ ansible_playbook_python }}"
+  register: pi_local_download
+  no_log: true
+
+- name: Inspect the downloader on the primary without reading it
+  ansible.builtin.stat:
+    path: "{{ pi_vps_downloader }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  register: pi_remote_download
+  no_log: true
+
+- name: Require regular files and a usable remote downloader for job activation
+  ansible.builtin.assert:
+    that:
+      - not pi_local_download.stat.exists or (pi_local_download.stat.isreg and pi_local_download.stat.size > 0)
+      - not pi_remote_download.stat.exists or (pi_remote_download.stat.isreg and pi_remote_download.stat.pw_name == ansible_user)
+      - pi_prepare_files or (pi_remote_download.stat.exists and pi_remote_download.stat.readable and pi_remote_download.stat.size > 0)
+    fail_msg: Check the local downloader and the ownership and availability of its destination.
+    quiet: true
+
+- name: Preserve the primary's downloader if the local source is missing
+  ansible.builtin.debug:
+    msg: Private downloader unavailable on the Mac. No file or directory will be changed for VPS backups.
+  when: pi_prepare_files and not pi_local_download.stat.exists
+
+- name: Prepare only the selected private script
+  when: pi_prepare_files and pi_local_download.stat.exists
+  block:
+    - name: Prevent a restored downloader from reactivating a scheduled transfer
+      ansible.builtin.assert:
+        that: pi_job_status.download == 'missing' or (pi_remote_download.stat.exists and pi_remote_download.stat.size > 0)
+        fail_msg: Pause the existing download schedule before restoring a missing or empty downloader.
+        quiet: true
+
+    - name: Check whether the backup directory already exists
+      ansible.builtin.stat:
+        path: "{{ pi_backup_dir }}"
+        get_checksum: false
+        get_mime: false
+      register: pi_backup_directory
+      no_log: true
+
+    - name: Create a private backup directory without changing existing permissions
+      ansible.builtin.file:
+        path: "{{ pi_backup_dir }}"
+        state: directory
+        owner: "{{ ansible_user }}"
+        mode: '0700'
+      become: "{{ not ansible_check_mode }}"
+      when: not pi_backup_directory.stat.exists
+      no_log: true
+
+    - name: Install the private downloader as the SSH user
+      ansible.builtin.copy:
+        src: "{{ pi_downloader_source }}"
+        dest: "{{ pi_vps_downloader }}"
+        local_follow: true
+        follow: false
+        decrypt: false
+        backup: false
+        mode: '0700'
+      no_log: true
+      diff: false

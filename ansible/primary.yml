@@ -1,0 +1,42 @@
+---
+- name: Validate the inventory before connecting
+  ansible.builtin.import_playbook: validate.yml
+
+- name: Prepare cluster add-ons on the primary Pi
+  hosts: primary
+  gather_facts: false
+  become: false
+  vars:
+    microk8s: /snap/bin/microk8s
+    kubectl: ["{{ microk8s }}", kubectl, "--context={{ k8s_context }}", --request-timeout=15s]
+  pre_tasks:
+    - name: Require a preview or an explicit primary alias
+      ansible.builtin.assert:
+        that:
+          - pi_enable_addons is undefined or pi_enable_addons == inventory_hostname
+          - ansible_check_mode or pi_enable_addons is defined
+        fail_msg: Preview with --check before selecting a primary with pi_enable_addons.
+        quiet: true
+
+    - name: Confirm the host identity
+      ansible.builtin.import_tasks: tasks/identity.yml
+
+    - name: Require the intended registry port and one private MetalLB address
+      ansible.builtin.import_tasks: tasks/addon_settings.yml
+
+    - name: Check the installed release without installing or refreshing anything
+      ansible.builtin.include_role:
+        name: microk8s
+        tasks_from: read_snap
+
+    - name: Require an existing active MicroK8s snap
+      ansible.builtin.assert:
+        that: pi_snap_active | length == 1
+        fail_msg: Complete microk8s.yml first.
+        quiet: true
+
+    - name: Confirm the Kubernetes context and primary node
+      ansible.builtin.import_tasks: tasks/cluster_identity.yml
+
+  roles:
+    - primary

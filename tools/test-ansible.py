@@ -1,0 +1,560 @@
+#!/usr/bin/env python3
+"""Test playbooks offline with synthetic inventories, files and simulated services."""
+
+from http.server import BaseHTTPRequestHandler
+import json
+import os
+from pathlib import Path
+import re
+from socketserver import UnixStreamServer
+import subprocess
+import sys
+import tempfile
+from threading import Thread
+import unittest
+
+
+ANSIBLE = Path(__file__).resolve().parents[1] / "ansible"
+EXAMPLE = ANSIBLE / "inventory.example.yml"
+
+
+def node(name):
+    return {
+        "ansible_host": f"{name}.example.invalid",
+        "ansible_user": "operator",
+        "k8s_node_name": name,
+    }
+
+
+class AnsibleTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+
+    def check_playbook(self, inventory, playbook="validate.yml", *options, reject=False, reason=None):
+        result = subprocess.run(
+            ["ansible-playbook", "-i", inventory, *options, ANSIBLE / playbook],
+            cwd=self.directory,
+            env={
+                "PATH": os.environ["PATH"],
+                "HOME": str(self.directory),
+                "ANSIBLE_LOCAL_TEMP": str(self.directory),
+                "ANSIBLE_SSH_EXECUTABLE": "/usr/bin/false",
+            },
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        self.assertEqual(2 if reject or reason else 0, result.returncode, result.stdout)
+        if reason:
+            self.assertIn(reason, result.stdout)
+            self.assertNotIn("UNREACHABLE", result.stdout)
+        elif reject:
+            self.assertRegex(result.stdout, r"localhost\s+:.*failed=1", result.stdout)
+        return result.stdout
+
+    def test_public_example(self):
+        self.check_playbook(EXAMPLE)
+        for playbook in ("audit.yml", "bootstrap.yml", "microk8s.yml", "primary.yml", "maintenance.yml", "site.yml"):
+            with self.subTest(playbook=playbook):
+                self.check_playbook(EXAMPLE, playbook, "--syntax-check")
+
+    def test_refuse_before_ssh(self):
+        self.check_playbook(EXAMPLE, "audit.yml", "--check", reason="Use the private inventory")
+        self.check_playbook(EXAMPLE, "bootstrap.yml", reason="Preview with --check")
+        self.check_playbook(EXAMPLE, "bootstrap.yml", "-e", "pi_configure_base=pi_b", reason="Preview with --check")
+        self.check_playbook(EXAMPLE, "bootstrap.yml", "-e", "pi_install_packages=pi_a pi_configure_base=pi_a",
+                            reason="Preview with --check")
+        self.check_playbook(EXAMPLE, "bootstrap.yml", "--check", reason="Use the private inventory")
+        self.check_playbook(EXAMPLE, "microk8s.yml", "--check", reason="Check pi_microk8s_channel")
+        self.check_playbook(EXAMPLE, "microk8s.yml", "--check", "-e", "pi_registry=192.0.2.1:32000",
+                            reason="Use the private inventory")
+        self.check_playbook(EXAMPLE, "microk8s.yml", reason="Preview with --check")
+        self.check_playbook(EXAMPLE, "microk8s.yml", "-e", "pi_install_microk8s=pi_b", reason="Preview with --check")
+        for invalid in ("http://node-a:32000", "../node-a:32000", "node-a:65536"):
+            self.check_playbook(EXAMPLE, "microk8s.yml", "--check", "-e", f"pi_registry={invalid}",
+                                reason="Check pi_microk8s_channel")
+        self.check_playbook(EXAMPLE, "primary.yml", reason="Preview with --check")
+        self.check_playbook(EXAMPLE, "primary.yml", "-e", "pi_enable_addons=pi_b", reason="Preview with --check")
+        self.check_playbook(EXAMPLE, "primary.yml", "--check", reason="Use the private inventory")
+        for flags in ("", "pi_prepare_maintenance=pi_b", "pi_enable_jobs=pi_a pi_enable_retention=pi_a"):
+            self.check_playbook(EXAMPLE, "maintenance.yml", *(["-e", flags] if flags else []),
+                                reason="Preview with --check")
+        self.check_playbook(EXAMPLE, "maintenance.yml", "--check", reason="Use the private inventory")
+        for bad in ("/srv/kubedev/private.sh", "/var/tmp/../bad.sh", "/tmp/script%bad.sh"):
+            self.check_playbook(EXAMPLE, "maintenance.yml", "--check", "-e", f"pi_vps_downloader={bad}",
+                                reason="Check the GitHub clone URL")
+
+    def test_site_guards(self):
+        for flags in ("", "pi_prepare_primary=pi_b", "pi_prepare_primary=pi_a pi_install_packages=pi_a",
+                      "pi_prepare_primary=pi_a pi_enable_jobs=pi_a", "pi_prepare_primary=pi_a pi_enable_retention=pi_a"):
+            with self.subTest(flags=flags):
+                self.check_playbook(EXAMPLE, "site.yml", *(["-e", flags] if flags else []),
+                                    reason="Preview with --check")
+        for flags, reason in (
+            ("pi_prepare_primary=pi_b", "Preview with --check"),
+            ("pi_registry=invalid", "Check pi_microk8s_channel"),
+            ("pi_registry=192.0.2.1:32000", "Check pi_registry and pi_metallb_ip"),
+            ("pi_registry=192.0.2.1:32000 pi_metallb_ip=10.10.1.50 pi_vps_downloader=/srv/kubedev/bad.sh",
+             "Check the GitHub clone URL"),
+            ("pi_registry=192.0.2.1:32000 pi_metallb_ip=10.10.1.50", "Use the private inventory"),
+        ):
+            self.check_playbook(EXAMPLE, "site.yml", "--check", "-e", flags, reason=reason)
+
+    def test_site_sequence(self):
+        # Exercise the actual orchestration. Replace host operations with controller-only tasks.
+        for path in [ANSIBLE / "site.yml", ANSIBLE / "validate.yml", ANSIBLE / "group_vars/pi_cluster.yml",
+                     *(ANSIBLE / "tasks").glob("*.yml")]:
+            target = self.directory / path.relative_to(ANSIBLE)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(path.read_text())
+
+        stages = {
+            "identity": {},
+            "pi_base": {"pi_packages": {"changed": False}, "pi_controllers": {"stdout": "memory"},
+                        "pi_missing_flags": {"stdout_lines": []}, "pi_clock": {"stdout_lines": ["NTPSynchronized=yes"]}},
+            "microk8s": {"pi_snap_active": [1], "pi_admin": {"changed": False}},
+            "cluster_identity": {},
+            "registry_client": {},
+            "primary": {},
+            "maintenance": {"pi_checkout": {"stat": {"exists": True}}},
+            "audit": {},
+        }
+        for name, facts in stages.items():
+            path = self.directory / "tasks" / f"{name}.yml"
+            if name not in ("identity", "cluster_identity", "audit"):
+                path = self.directory / "roles" / name / "tasks/main.yml"
+                path.parent.mkdir(parents=True)
+            tasks = [{"ansible.builtin.debug": {"msg": f"fixture-{name}"}}]
+            if facts:
+                tasks.append({"ansible.builtin.set_fact": facts})
+            if name == "maintenance":
+                tasks.append({"ansible.builtin.assert": {"that": "pi_prepare_files"}})
+            path.write_text(json.dumps(tasks))
+
+        def run_site(*options, **settings):
+            settings.update(pi_registry="192.0.2.1:32000", pi_metallb_ip="10.10.1.50")
+            output = self.check_playbook(EXAMPLE, self.directory / "site.yml", *options, "-e", json.dumps(settings))
+            if "pi_missing_flags" in settings or "pi_controllers" in settings:
+                self.assertIn("manual reboot, rerun site.yml", output)
+            return re.findall(r"fixture-(\w+)", output)
+
+        order = list(stages)
+        self.assertEqual(run_site("--check", pi_packages={"changed": True}), order[:2])
+        self.assertEqual(run_site("--check", pi_clock={"stdout_lines": ["NTPSynchronized=no"]}), order[:2])
+        self.assertEqual(run_site("--check", pi_controllers={"stdout": "cpu io"}), order[:2])
+        self.assertEqual(run_site("--check", pi_clock={"stdout_lines": ["NTPSynchronized=no"]}), order[:2])
+        self.assertEqual(run_site("--check", pi_controllers={"stdout": "cpu io"}), order[:2])
+        self.assertEqual(run_site("--check", pi_snap_active=[]), order[:3])
+        self.assertEqual(run_site("--check", pi_admin={"changed": True}), order[:3])
+        self.assertEqual(run_site("--check", pi_checkout={"stat": {"exists": False}}), order[:-1])
+        self.assertEqual(run_site("--check"), order)
+        self.assertEqual(run_site(pi_prepare_primary="pi_a", pi_missing_flags={"stdout_lines": ["cgroup_memory=1"]}),
+                         order[:2])
+        self.assertEqual(run_site(pi_prepare_primary="pi_a", pi_packages={"changed": True},
+                                  pi_admin={"changed": True}, pi_checkout={"stat": {"exists": False}}), order)
+        self.assertEqual(run_site(pi_prepare_primary="pi_a"), order)
+
+    def local_tasks(self, *files, environment=None, vars_files=(), **variables):
+        tasks = ANSIBLE / "roles/pi_base/tasks"
+        playbook = self.directory / "local.yml"
+        playbook.write_text(json.dumps([{
+            "hosts": "localhost",
+            "connection": "local",
+            "gather_facts": False,
+            "vars_files": [str(path) for path in vars_files],
+            "vars": {
+                "ansible_python_interpreter": "{{ ansible_playbook_python }}",
+                "ansible_become": False,
+                **variables,
+            },
+            "environment": environment or {},
+            "tasks": [{"ansible.builtin.import_tasks": str(tasks / name)} for name in files],
+        }]))
+        return playbook
+
+    def test_downloader(self):
+        source = self.directory / "fixture.sh"
+        source.write_text("synthetic downloader content\n")
+        link = self.directory / "source-link"
+        link.symlink_to(source)
+        target = self.directory / "backups" / "download.sh"
+        playbook = self.local_tasks(ANSIBLE / "roles/maintenance/tasks/downloader.yml",
+                                    ansible_user=self.directory.owner(), pi_prepare_files=True,
+                                    pi_job_status={"download": "missing"},
+                                    pi_downloader_source=str(link), pi_vps_downloader=str(target),
+                                    pi_backup_dir=str(target.parent))
+
+        def copy_script(*options, reject=False):
+            output = self.check_playbook("localhost,", playbook, "--diff", *options, reject=reject)
+            self.assertNotIn(source.read_text().strip(), output)
+            return output
+
+        active = ("-e", json.dumps({"pi_job_status": {"download": "active"}}))
+        copy_script(*active, reject=True)
+        copy_script("--check")
+        self.assertFalse(target.parent.exists())
+        copy_script()
+        self.assertFalse(target.is_symlink())
+        self.assertEqual(target.read_bytes(), source.read_bytes())
+        self.assertEqual(target.stat().st_mode & 0o777, 0o700)
+        self.assertIn("changed=0", copy_script(*active))
+        original = target.read_bytes()
+        source.write_text("updated synthetic content\n")
+        self.assertIn("changed=1", copy_script("--check"))
+        self.assertEqual(target.read_bytes(), original)
+        link.unlink()
+        self.assertIn("changed=0", copy_script())
+        self.assertEqual(target.read_bytes(), original)
+        link.symlink_to(source)
+        saved = target.rename(self.directory / "saved")
+        target.symlink_to(saved)
+        copy_script(reject=True)
+        self.assertEqual(saved.read_bytes(), original)
+
+    def test_checkout(self):
+        origin = self.directory.resolve() / "origin"
+        checkout = origin.parent / "checkout"
+        (origin / "scripts").mkdir(parents=True)
+        for name in ("consumers-monitoring.sh", "cleanup-vps-backups.py"):
+            (origin / "scripts" / name).write_text("# fixture\n")
+        for args in (["init", "-q"], ["add", "scripts"],
+                     ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Fixture"]):
+            subprocess.run(["git", *args], cwd=origin, check=True,
+                           env={"HOME": str(self.directory), "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1"})
+        playbook = self.local_tasks(ANSIBLE / "roles/maintenance/tasks/checkout.yml",
+                                    ansible_user=self.directory.owner(), pi_prepare_files=True,
+                                    pi_job_status={"monitor": "missing", "retention": "missing"},
+                                    kubedev_repository=origin.as_uri(), kubedev_checkout=str(checkout))
+        active = {"monitor": "missing", "retention": "active"}
+        self.check_playbook("localhost,", playbook, "-e", json.dumps({"pi_job_status": active}),
+                            reason="before restoring a missing checkout")
+        self.check_playbook("localhost,", playbook, "--check")
+        self.assertFalse(checkout.exists())
+        self.check_playbook("localhost,", playbook)
+        script = checkout / "scripts" / "consumers-monitoring.sh"
+        self.assertEqual(script.read_text(), "# fixture\n")
+        activate = ("-e", json.dumps({"pi_prepare_files": False}))
+        self.assertIn("changed=0", self.check_playbook("localhost,", playbook, *activate))
+        script.write_text("# local edit\n")
+        origin.rename(origin.parent / "offline")
+        self.assertIn("changed=0", self.check_playbook("localhost,", playbook))
+        self.assertEqual(script.read_text(), "# local edit\n")
+        self.check_playbook("localhost,", playbook, *activate, reject=True)
+
+    def test_schedules(self):
+        role = ANSIBLE / "roles/maintenance"
+        # All three commands resolve inside the test directory. No system crontab is used.
+        crontab = self.directory / "crontab"
+        crontab.write_text(f"#!{sys.executable}\n" + """
+from pathlib import Path
+import sys
+data = Path(__file__).with_name('jobs')
+if sys.argv[1:] == ['-l']:
+    print(data.read_text(), end='')
+else:
+    data.write_bytes(Path(sys.argv[1]).read_bytes())
+""")
+        crontab.chmod(0o700)
+        for cmd, value in (("systemctl", "active"), ("timedatectl", "Europe/Prague")):
+            path = self.directory / cmd
+            path.write_text(f"#!/bin/sh\necho {value}\n")
+            path.chmod(0o700)
+        jobs = self.directory / "jobs"
+        existing = "5 1 * * * unrelated-command\n*/5 * * * * sh /srv/kubedev/scripts/consumers-monitoring.sh\n"
+        jobs.write_text(existing)
+        playbook = self.local_tasks(role / "tasks/schedules.yml", role / "tasks/activate.yml",
+                                    vars_files=[role / "vars/main.yml"], environment={"PATH": str(self.directory)},
+                                    pi_timezone="Europe/Prague", kubedev_checkout="/srv/kubedev",
+                                    pi_vps_downloader="/srv/backups/download.sh")
+        retention = ("-e", "pi_enable_retention=localhost")
+        self.check_playbook("localhost,", playbook, *retention, reject=True)
+        preview = self.check_playbook("localhost,", playbook, "--check", "--diff")
+        self.assertNotIn("unrelated-command", preview)
+        self.assertEqual(jobs.read_text(), existing)
+        self.check_playbook("localhost,", playbook)
+        self.assertTrue(jobs.read_text().startswith(existing))
+        self.assertIn("0 3 * * * sh /srv/backups/download.sh", jobs.read_text())
+        self.assertNotIn("--apply", jobs.read_text())
+        self.check_playbook("localhost,", playbook, *retention)
+        current = jobs.read_text()
+        self.assertIn("0 4 * * * /usr/bin/python3", current)
+        self.assertIn("--backup-dir /srv/backups --apply", current)
+        self.assertIn("changed=0", self.check_playbook("localhost,", playbook, *retention))
+        self.assertEqual(jobs.read_text(), current)
+        duplicate = current + "0 1 * * * sh /srv/backups/download.sh\n"
+        jobs.write_text(duplicate)
+        self.check_playbook("localhost,", playbook, reject=True)
+        self.assertEqual(jobs.read_text(), duplicate)
+
+    def test_clock(self):
+        # Only the temporary directory is on the task PATH. Never use the host's clock.
+        clock = self.directory / "timedatectl"
+        clock.write_text("""#!/bin/sh
+case "$1" in
+    set-timezone|set-ntp) echo "$*" >> "$PATH/changes" ;;
+    show) printf '%s\\n' Timezone=Europe/Prague NTP=yes NTPSynchronized=yes ;;
+    *) exit 1 ;;
+esac
+""")
+        clock.chmod(0o700)
+        changes = self.directory / "changes"
+
+        def clock_playbook(*lines):
+            return self.local_tasks("clock.yml", environment={"PATH": str(self.directory)},
+                                    pi_timezone="Europe/Prague", pi_clock={"stdout_lines": lines})
+
+        playbook = clock_playbook("Timezone=UTC", "NTP=no")
+        self.assertIn("changed=1", self.check_playbook("localhost,", playbook, "--check"))
+        self.assertFalse(changes.exists())
+        self.assertIn("changed=2", self.check_playbook("localhost,", playbook))
+        expected = ["set-timezone Europe/Prague", "set-ntp true"]
+        self.assertEqual(changes.read_text().splitlines(), expected)
+
+        playbook = clock_playbook("Timezone=Europe/Prague", "NTP=yes", "NTPSynchronized=no")
+        self.assertIn("Clock not synchronized", self.check_playbook("localhost,", playbook, "--check"))
+        playbook = clock_playbook("Timezone=Europe/Prague", "NTP=yes", "NTPSynchronized=yes")
+        self.assertIn("changed=0", self.check_playbook("localhost,", playbook))
+        self.assertEqual(changes.read_text().splitlines(), expected)
+
+    def test_memory_cgroups(self):
+        cmdline = self.directory / "cmdline.txt"
+        playbook = self.local_tasks("inspect_cmdline.yml", "update_cmdline.yml", pi_cmdline_path=str(cmdline))
+
+        base = "console=tty1 root=PARTUUID=1234-02 rootfstype=ext4 rootwait"
+        flags = ["cgroup_enable=memory", "cgroup_memory=1"]
+        cmdline.write_text(base + "\n")
+        preview = self.check_playbook("localhost,", playbook, "--check")
+        self.assertIn("changed=1", preview)
+        self.assertEqual(cmdline.read_text(), base + "\n")
+        self.assertFalse(list(self.directory.glob("cmdline.txt.*")))
+
+        for existing in ("", *flags):
+            with self.subTest(existing=existing):
+                original = (base + " " + existing).rstrip() + "\n"
+                cmdline.write_text(original)
+                self.check_playbook("localhost,", playbook)
+                result = cmdline.read_text()
+                self.assertEqual(len(result.splitlines()), 1)
+                self.assertTrue(result.startswith(original.rstrip()))
+                self.assertCountEqual(result.split(), base.split() + flags)
+                self.assertTrue(any(p.read_text() == original for p in self.directory.glob("cmdline.txt.*")))
+
+        before_repeat = cmdline.read_text()
+        self.assertIn("changed=0", self.check_playbook("localhost,", playbook))
+        self.assertEqual(cmdline.read_text(), before_repeat)
+        for suffix in (" cgroup_memory=0\n", " cgroup_disable=memory\n", " cgroup_memory=1 cgroup_memory=1\n",
+                       " cgroup_enable=memory\r\n", " cgroup_enable=cpu,memory\n", "\nquiet\n"):
+            with self.subTest(suffix=suffix):
+                cmdline.write_text(base + suffix)
+                self.check_playbook("localhost,", playbook, reject=True)
+                self.assertEqual(cmdline.read_bytes(), (base + suffix).encode())
+
+    def test_microk8s_snap(self):
+        channel = "1.36/stable"
+        active = {"name": "microk8s", "status": "active", "version": "v1.36.2",
+                  "tracking-channel": channel, "confinement": "classic"}
+        inactive = dict(active, status="installed", version="v1.36.1")
+        calls = self.directory / "calls"
+        snap = self.directory / "snap"
+        snap.write_text('#!/bin/sh\necho "$*" >> "$PATH/calls"\n')
+        snap.chmod(0o700)
+        revisions = None
+
+        class Snapd(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path != "/v2/snaps?snaps=microk8s&select=all":
+                    self.send_error(404)
+                    return
+                if revisions == "unavailable":
+                    self.send_error(503)
+                    return
+                result = revisions
+                if result is None:
+                    result = [active] if calls.exists() else []
+                body = json.dumps({"type": "sync", "status-code": 200, "result": result}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        # Keep the socket path below the macOS limit even with a long TMPDIR.
+        socket_dir = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(socket_dir.cleanup)
+        socket = str(Path(socket_dir.name) / "snapd.sock")
+        server = UnixStreamServer(socket, Snapd)
+        self.addCleanup(server.server_close)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+
+        data = self.directory / "snap-data"
+        playbook = self.local_tasks(ANSIBLE / "roles/microk8s/tasks/snap.yml",
+                                    environment={"PATH": str(self.directory)},
+                                    pi_microk8s_channel=channel, pi_snapd_socket=socket, pi_snap_data=str(data))
+        self.assertIn("changed=1", self.check_playbook("localhost,", playbook, "--check"))
+        self.assertFalse(calls.exists())
+        self.assertIn("changed=1", self.check_playbook("localhost,", playbook))
+        revisions = [inactive, active]
+        self.assertIn("changed=0", self.check_playbook("localhost,", playbook))
+
+        for revisions in ([inactive], [active | {"tracking-channel": "1.35/stable"}],
+                          [dict(active, version="v1.35.4")], "unavailable", []):
+            with self.subTest(revisions=revisions):
+                if revisions == []:
+                    data.mkdir()
+                self.check_playbook("localhost,", playbook, reject=True)
+        self.assertEqual(calls.read_text().splitlines(), [f"install microk8s --classic --channel={channel}"])
+
+    def test_registry_client(self):
+        endpoint = "node-a.example.invalid:32000"
+        directory = self.directory / endpoint
+        hosts = directory / "hosts.toml"
+        playbook = self.local_tasks(ANSIBLE / "roles/registry_client/tasks/main.yml",
+                                    pi_certs_dir=str(self.directory), pi_registry=endpoint,
+                                    pi_registry_group=str(os.getgid()))
+        preview = self.check_playbook("localhost,", playbook, "--check", "--diff")
+        self.assertNotIn(endpoint, preview)
+        self.assertFalse(directory.exists())
+        self.check_playbook("localhost,", playbook)
+        original = hosts.read_text()
+        self.assertIn(f'server = "http://{endpoint}"', original)
+        self.assertIn('capabilities = ["pull", "resolve"]', original)
+        self.assertIn("changed=0", self.check_playbook("localhost,", playbook))
+        formatted = "# Local formatting\n" + original.replace(" = ", "=")
+        hosts.write_text(formatted)
+        self.assertIn("changed=0", self.check_playbook("localhost,", playbook))
+        self.assertEqual(hosts.read_text(), formatted)
+
+        custom = original.replace('"resolve"', '"push"')
+        hosts.write_text(custom)
+        self.check_playbook("localhost,", playbook, reason="Review the existing hosts.toml")
+        self.assertEqual(hosts.read_text(), custom)
+        preserved = directory / "original.toml"
+        hosts.rename(preserved)
+        hosts.symlink_to(preserved)
+        self.check_playbook("localhost,", playbook, reason="Check the MicroK8s certs.d")
+        self.assertEqual(preserved.read_text(), custom)
+
+    def test_primary_addons(self):
+        fake = self.directory / "microk8s"
+        calls = self.directory / "enabled"
+        scenario = self.directory / "scenario"
+        fake.write_text(f"#!{sys.executable}\n" + r"""
+import json
+from pathlib import Path
+import sys
+
+root = Path(__file__).parent
+scenario = (root / "scenario").read_text()
+calls = root / "enabled"
+enabled = {"dns", "hostpath-storage", "helm3", "metrics-server", "dashboard", "registry"}
+core = enabled | {"community", "metallb", "ingress"}
+if scenario == "fresh":
+    enabled.clear()
+if calls.exists():
+    enabled.update(line.split(":")[0] for line in calls.read_text().splitlines())
+if scenario == "conflict" or (scenario == "late-conflict" and "community" in enabled):
+    enabled.add("ingress")
+if scenario == "incomplete":
+    core.remove("registry")
+
+catalog = dict.fromkeys(sorted(core), "core")
+if "community" in enabled:
+    catalog["traefik"] = "community"
+
+args = sys.argv[1:]
+if args == ["status", "--format", "yaml"]:
+    addons = [
+        {"name": name, "repository": repo, "status": "enabled" if name in enabled else "disabled"}
+        for name, repo in catalog.items()
+    ]
+    print(json.dumps({"addons": addons}))
+elif len(args) == 2 and args[0] == "enable":
+    with calls.open("a") as output:
+        print(args[1], file=output)
+    name = args[1].split(":")[0]
+    if name not in catalog or name in enabled:
+        raise SystemExit("Unknown or already enabled add-on")
+else:
+    raise SystemExit("Unexpected MicroK8s command")
+""")
+        fake.chmod(0o700)
+        playbook = self.local_tasks(ANSIBLE / "roles/primary/tasks/addons.yml",
+                                    environment={"PATH": str(self.directory)},
+                                    pi_microk8s_bin=str(fake), pi_metallb_ip="192.0.2.50",
+                                    pi_node_ips=["192.0.2.1"], pi_pool_ranges=[],
+                                    pi_registry_claim="persistentvolumeclaim/registry-claim",
+                                    pi_traefik_class="", pi_other_balancers=[])
+        for problem in ("incomplete", "conflict"):
+            with self.subTest(scenario=problem):
+                scenario.write_text(problem)
+                self.check_playbook("localhost,", playbook, reject=True)
+                self.assertFalse(calls.exists())
+
+        scenario.write_text("normal")
+        self.check_playbook("localhost,", playbook, "-e", "pi_metallb_ip=192.0.2.1", reject=True)
+        self.check_playbook("localhost,", playbook, "-e", '{"pi_other_balancers":["test/other"]}', reject=True)
+        self.assertFalse(calls.exists())
+        preview = self.check_playbook("localhost,", playbook, "--check")
+        self.assertRegex(preview, r"changed=[1-9]")
+        self.assertFalse(calls.exists())
+
+        scenario.write_text("late-conflict")
+        self.check_playbook("localhost,", playbook, reject=True)
+        self.assertEqual(calls.read_text().splitlines(), ["community"])
+
+        scenario.write_text("normal")
+        self.check_playbook("localhost,", playbook)
+        enabled = calls.read_text().splitlines()
+        self.assertCountEqual(enabled, ["community", "metallb:192.0.2.50-192.0.2.50", "traefik"])
+        self.assertLess(enabled.index("community"), enabled.index("traefik"))
+        existing = {"pi_traefik_class": "ingressclass/traefik"}
+        self.check_playbook("localhost,", playbook, "-e", json.dumps(existing), reject=True)
+        existing["pi_pool_ranges"] = ["192.0.2.50-192.0.2.50"]
+        repeat = self.check_playbook("localhost,", playbook, "-e", json.dumps(existing))
+        self.assertIn("changed=0", repeat)
+        self.assertEqual(enabled, calls.read_text().splitlines())
+
+        calls.rename(self.directory / "previous-run")
+        scenario.write_text("fresh")
+        self.check_playbook("localhost,", playbook, "-e", '{"pi_registry_claim":""}')
+        self.assertEqual(calls.read_text().splitlines(), [
+            "dns", "hostpath-storage", "helm3", "metrics-server", "dashboard", "registry",
+            "community", "metallb:192.0.2.50-192.0.2.50", "traefik",
+        ])
+
+    def test_cluster_topology(self):
+        first = dict(node("node-a"), kubedev_checkout="/srv/kubedev", k8s_context="microk8s")
+        second = node("node-b")
+        primary = {"pi_a": first}
+        workers = {"pi_b": second}
+        cases = [
+            ("one worker", primary, workers, False),
+            ("two workers", primary, {**workers, "pi_c": node("node-c")}, False),
+            ("missing primary", {}, workers, True),
+            ("two primaries", {**primary, "pi_b": {**first, **second}}, {}, True),
+            ("overlapping roles", primary, primary, True),
+            ("duplicate address", primary, {"pi_b": dict(second, ansible_host=first["ansible_host"])}, True),
+            ("duplicate name", primary, {"pi_b": dict(second, k8s_node_name="node-a")}, True),
+            ("missing worker settings", primary, {"pi_b": {}}, True),
+            ("relative checkout", {"pi_a": dict(first, kubedev_checkout="kubedev")}, workers, True),
+            ("IPv4", {"pi_a": dict(first, ansible_host="192.0.2.1")}, workers, False),
+            ("invalid IPv4", {"pi_a": dict(first, ansible_host="192.0.2.999")}, workers, True),
+            ("loopback", {"pi_a": dict(first, ansible_host="127.0.0.1")}, workers, True),
+            ("local name", {"pi_a": dict(first, ansible_host="localhost.")}, workers, True),
+        ]
+        for label, leaders, members, reject in cases:
+            with self.subTest(case=label):
+                groups = {"primary": {"hosts": leaders}, "workers": {"hosts": members}}
+                inventory = self.directory / "inventory.yml"
+                inventory.write_text(json.dumps({"all": {"children": {"pi_cluster": {"children": groups}}}}))
+                self.check_playbook(inventory, reject=reject)
+
+
+if __name__ == "__main__":
+    unittest.main()

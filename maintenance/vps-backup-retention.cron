@@ -1,3 +1,3 @@
-# Add this entry to filip's user crontab with crontab -e.
-# Existing downloads run at 03:00; retention runs at 04:00 in the Pi's timezone.
-0 4 * * * /usr/bin/python3 /var/kubedev/kubedev/scripts/cleanup-vps-backups.py --apply 2>&1 | /usr/bin/logger -t kubedev-vps-backup-retention
+# Example for the deployment user's crontab using ansible/inventory.example.yml paths.
+# Use the Ansible play or this entry once. Review a dry run before scheduling deletion.
+0 4 * * * /usr/bin/python3 /srv/kubedev/scripts/cleanup-vps-backups.py --backup-dir /srv/vps-backups --apply 2>&1 | /usr/bin/logger -t kubedev-vps-backup-retention

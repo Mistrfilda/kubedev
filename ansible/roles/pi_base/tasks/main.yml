@@ -1,0 +1,35 @@
+---
+- name: Check host prerequisites before making changes
+  ansible.builtin.import_tasks: inspect.yml
+  when: pi_install_packages is undefined
+
+- name: Ensure the base and role-specific tools are installed
+  ansible.builtin.apt:
+    name: "{{ pi_base_packages + (pi_primary_packages if 'primary' in group_names else []) }}"
+    state: present
+    force_apt_get: true
+    fail_on_autoremove: true
+    auto_install_module_deps: false
+    update_cache: false
+  register: pi_packages
+  become: "{{ not ansible_check_mode }}"
+
+- name: Configure the system clock
+  ansible.builtin.import_tasks: clock.yml
+  when: pi_install_packages is undefined
+
+- name: Configure memory cgroups
+  ansible.builtin.import_tasks: update_cmdline.yml
+  when: pi_install_packages is undefined
+
+- name: Report saved boot changes separately from the active memory controller
+  ansible.builtin.debug:
+    msg:
+      memory_active: "{{ 'memory' in pi_controllers.stdout.split() }}"
+      flags_to_append: "{{ pi_missing_flags.stdout_lines }}"
+      next: >-
+        {{ 'After applying boot changes, reboot manually and check again.'
+           if pi_missing_flags.stdout_lines else
+           ('No reboot needed.' if 'memory' in pi_controllers.stdout.split() else
+            'Memory inactive despite saved flags. Verify the last reboot and boot configuration.') }}
+  when: pi_install_packages is undefined

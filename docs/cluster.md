@@ -86,11 +86,12 @@ deleting a PVC can also delete its data. Even `Retain` cannot protect against dr
 
 ## Scheduled tasks on the Pi
 
-The deployment user's crontab runs three related tasks in the `Europe/Prague` time zone.
+Use [Ansible](ansible.md#prepare-host-maintenance) to manage three tasks in the
+deployment user's crontab on the primary Pi (`Europe/Prague`). Keep one entry per task.
 
 - Every five minutes, `scripts/consumers-monitoring.sh` checks the Tracker consumers.
-- At 03:00, a host script downloads backups from the VPS. Its path is recorded in the local settings.
-- At 04:00, the [backup retention job](../maintenance/vps-backup-retention.cron) runs.
+- At 03:00, the private script configured as `pi_vps_downloader` downloads VPS backups.
+- At 04:00, [backup retention](cleanup.md#database-backups) removes old backups from the downloader's directory.
 
 [Registry cleanup](cleanup.md) runs manually. The application's scheduled jobs are
 defined separately in [cronjobs/](../cronjobs/).

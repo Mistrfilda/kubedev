@@ -1,0 +1,30 @@
+---
+- name: Require the expected time zone before activating host schedules
+  ansible.builtin.command: timedatectl show -p Timezone --value
+  register: pi_cron_zone
+  failed_when: pi_cron_zone.rc != 0 or pi_cron_zone.stdout != pi_timezone
+  check_mode: false
+  changed_when: false
+
+- name: Require a running cron service
+  ansible.builtin.command: systemctl is-active cron
+  check_mode: false
+  changed_when: false
+
+- name: Require scheduled downloads before scheduling deletion
+  ansible.builtin.assert:
+    that: pi_job_status.download == 'active'
+    fail_msg: Enable downloads and verify a successful backup before opting in to retention.
+    quiet: true
+  when: pi_enable_retention is defined
+
+- name: Add only explicitly selected missing jobs to the deployment user's crontab
+  ansible.builtin.cron:
+    name: "kubedev {{ item }}"
+    minute: "{{ pi_host_jobs[item].minute }}"
+    hour: "{{ pi_host_jobs[item].hour }}"
+    job: "{{ pi_host_jobs[item].command }}"
+  loop: "{{ ['retention'] if pi_enable_retention is defined else ['monitor', 'download'] }}"
+  when: pi_job_status[item] == 'missing'
+  diff: false
+  no_log: true

@@ -1,0 +1,11 @@
+---
+- name: Validate the stable channel and explicit HTTP registry endpoint
+  ansible.builtin.assert:
+    that:
+      - pi_microk8s_channel is match('^[0-9]+\.[0-9]+/stable$')
+      - pi_registry is defined and pi_registry is string
+      - pi_registry is match('^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*:[1-9][0-9]{0,4}$')
+      - pi_registry.split(':')[1] | int <= 65535
+      - not pi_registry.split(':')[0].endswith('.invalid')
+    fail_msg: Check pi_microk8s_channel and the private pi_registry host and port.
+    quiet: true

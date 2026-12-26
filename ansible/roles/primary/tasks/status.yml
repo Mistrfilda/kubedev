@@ -1,0 +1,39 @@
+---
+- name: Read machine-readable add-on status
+  ansible.builtin.command:
+    argv: ["{{ pi_microk8s_bin }}", status, --format, yaml]
+  register: pi_status
+  check_mode: false
+  changed_when: false
+  no_log: true
+  until: >-
+    pi_status.rc == 0 and
+    (pi_confirm_addon is undefined or
+     pi_confirm_addon in ((pi_status.stdout | from_yaml).addons
+       | selectattr('status', 'equalto', 'enabled') | map(attribute='name') | list))
+  retries: 12
+  delay: 5
+
+- name: Identify known and enabled add-ons
+  vars:
+    catalog: "{{ (pi_status.stdout | from_yaml).addons }}"
+  ansible.builtin.set_fact:
+    pi_core_catalog: "{{ catalog | selectattr('repository', 'equalto', 'core') | map(attribute='name') | list }}"
+    pi_traefik_catalog: "{{ catalog | selectattr('name', 'equalto', 'traefik') | map(attribute='repository') | list }}"
+    pi_enabled_addons: "{{ catalog | selectattr('status', 'equalto', 'enabled') | map(attribute='name') | list }}"
+    pi_disabled_addons: "{{ catalog | selectattr('status', 'equalto', 'disabled') | map(attribute='name') | list }}"
+  no_log: true
+
+- name: Require known core add-ons and a single ingress controller
+  vars:
+    required: "{{ pi_core_addons + ['ingress'] + (['traefik'] if 'community' in pi_enabled_addons else []) }}"
+    known: "{{ pi_enabled_addons + pi_disabled_addons }}"
+  ansible.builtin.assert:
+    that:
+      - (pi_core_addons + ['ingress']) | difference(pi_core_catalog) | length == 0
+      - required | difference(known) | length == 0
+      - known | select('in', required) | list | length == required | length
+      - "'ingress' in pi_disabled_addons"
+      - "pi_traefik_catalog == (['community'] if 'community' in pi_enabled_addons else [])"
+    quiet: true
+    fail_msg: Check the add-on catalog and ingress controller. This setup uses community Traefik with core ingress disabled.

@@ -1,0 +1,69 @@
+---
+- name: Wait for the enabled add-on workloads
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['-n', item.namespace, 'rollout', 'status', item.workload, '--timeout=60s'] }}"
+  loop:
+    - {addon: dns, namespace: kube-system, workload: deployment/coredns}
+    - {addon: hostpath-storage, namespace: kube-system, workload: deployment/hostpath-provisioner}
+    - {addon: metrics-server, namespace: kube-system, workload: deployment/metrics-server}
+    - {addon: dashboard, namespace: kube-system, workload: deployment/kubernetes-dashboard}
+    - {addon: registry, namespace: container-registry, workload: deployment/registry}
+    - {addon: metallb, namespace: metallb-system, workload: deployment/controller}
+    - {addon: metallb, namespace: metallb-system, workload: daemonset/speaker}
+    - {addon: traefik, namespace: traefik, workload: deployment/traefik}
+  loop_control:
+    label: "{{ item.workload }}"
+  when: item.addon in pi_enabled_addons
+  register: pi_rollout
+  until: pi_rollout.rc == 0
+  retries: "{{ 0 if ansible_check_mode else 3 }}"
+  delay: 5
+  changed_when: false
+  check_mode: false
+
+- name: Check the storage class, registry binding, registry port and ingress controller
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['get'] + item.resource + ['-o', 'jsonpath=' ~ item.fields] }}"
+  loop:
+    - addon: hostpath-storage
+      resource: [storageclass, microk8s-hostpath]
+      fields: '{.provisioner}'
+      expected: microk8s.io/hostpath
+    - addon: registry
+      resource: [pvc, registry-claim, -n, container-registry]
+      fields: '{.status.phase}/{.spec.storageClassName}'
+      expected: Bound/microk8s-hostpath
+    - addon: registry
+      resource: [service, registry, -n, container-registry]
+      fields: '{.spec.ports[*].nodePort}'
+      expected: '32000'
+    - addon: traefik
+      resource: [ingressclass, traefik]
+      fields: '{.spec.controller}'
+      expected: traefik.io/ingress-controller
+  loop_control:
+    label: "{{ item.resource[0] }}/{{ item.resource[1] }}"
+  when: item.addon in pi_enabled_addons
+  register: pi_binding
+  failed_when: pi_binding.rc != 0 or pi_binding.stdout != item.expected
+  changed_when: false
+  check_mode: false
+
+- name: Verify the MetalLB pool and the address assigned to the Traefik LoadBalancer
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['get'] + item.resource + ['-o', 'jsonpath=' ~ item.fields] }}"
+  loop:
+    - resource: [ipaddresspools.metallb.io, -n, metallb-system]
+      fields: '{.items[*].spec.addresses[*]}'
+      expected: "{{ pi_metallb_ip }}-{{ pi_metallb_ip }}"
+    - resource: [service, traefik, -n, traefik]
+      fields: '{.spec.type}/{.status.loadBalancer.ingress[*].ip}'
+      expected: "LoadBalancer/{{ pi_metallb_ip }}"
+  when: "'metallb' in pi_enabled_addons and 'traefik' in pi_enabled_addons"
+  register: pi_network
+  until: pi_network.rc == 0 and pi_network.stdout == item.expected
+  retries: "{{ 0 if ansible_check_mode else 12 }}"
+  delay: 5
+  changed_when: false
+  check_mode: false
+  no_log: true

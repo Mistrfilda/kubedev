@@ -1,0 +1,68 @@
+---
+- name: Inspect the SSH user's Kubernetes cache directory
+  ansible.builtin.stat:
+    path: ~/.kube
+    get_checksum: false
+    get_mime: false
+  register: pi_kube_dir
+  no_log: true
+
+- name: Preserve existing Kubernetes configuration and reject unexpected ownership
+  ansible.builtin.assert:
+    that: >-
+      not pi_kube_dir.stat.exists or
+      (pi_kube_dir.stat.isdir and pi_kube_dir.stat.pw_name == ansible_user)
+    fail_msg: Review the SSH user's .kube directory before granting access.
+    quiet: true
+
+- name: Create a private cache directory only if absent
+  ansible.builtin.file:
+    path: ~/.kube
+    state: directory
+    mode: '0700'
+  when: not pi_kube_dir.stat.exists
+
+- name: Add the login user to microk8s while preserving other groups
+  ansible.builtin.user:
+    name: "{{ ansible_user }}"
+    groups: microk8s
+    append: true
+  register: pi_admin
+  become: "{{ not ansible_check_mode }}"
+  no_log: true
+
+- name: Reconnect to load newly granted group membership
+  ansible.builtin.include_tasks: reconnect.yml
+  when: pi_admin is changed and not ansible_check_mode
+
+- name: Explain deferred checks when the SSH account still needs access
+  ansible.builtin.debug:
+    msg: Readiness and registry checks will run after the account joins the microk8s group.
+  when: ansible_check_mode and pi_admin is changed
+
+- name: Check cluster access as the SSH user
+  when: not (ansible_check_mode and pi_admin is changed)
+  block:
+    - name: Wait up to three minutes for MicroK8s
+      ansible.builtin.command: timeout 180 /snap/bin/microk8s status --wait-ready
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Verify the expected node is Ready in the selected context
+      ansible.builtin.command:
+        argv:
+          - /snap/bin/microk8s
+          - kubectl
+          - "--context={{ k8s_context }}"
+          - --request-timeout=15s
+          - get
+          - node
+          - "{{ k8s_node_name }}"
+          - -o
+          - 'jsonpath={.status.conditions[?(@.type=="Ready")].status}'
+      register: pi_ready
+      failed_when: pi_ready.rc != 0 or pi_ready.stdout != 'True'
+      changed_when: false
+      check_mode: false
+      no_log: true

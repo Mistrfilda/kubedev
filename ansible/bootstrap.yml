@@ -1,0 +1,23 @@
+---
+- name: Validate the inventory before connecting
+  ansible.builtin.import_playbook: validate.yml
+
+- name: Prepare the primary Pi
+  hosts: primary
+  gather_facts: false
+  pre_tasks:
+    - name: Require a preview or one explicit target for the selected operation
+      ansible.builtin.assert:
+        that:
+          - pi_install_packages is undefined or pi_configure_base is undefined
+          - pi_install_packages is undefined or pi_install_packages == inventory_hostname
+          - pi_configure_base is undefined or pi_configure_base == inventory_hostname
+          - ansible_check_mode or pi_install_packages is defined or pi_configure_base is defined
+        fail_msg: Preview with --check before selecting a primary for packages or full base setup.
+        quiet: true
+
+    - name: Confirm the host identity
+      ansible.builtin.import_tasks: tasks/identity.yml
+
+  roles:
+    - pi_base

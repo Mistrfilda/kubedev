@@ -1,0 +1,22 @@
+---
+# A previous enable command may already have activated this dependency.
+- name: Require an explicitly disabled add-on
+  ansible.builtin.assert:
+    that: pi_addon in pi_disabled_addons
+    quiet: true
+  when: pi_addon not in pi_enabled_addons
+
+- name: "Run MicroK8s enable for {{ pi_addon }}"
+  vars:
+    pool: "metallb:{{ pi_metallb_ip }}-{{ pi_metallb_ip }}"
+  ansible.builtin.command:
+    argv: ["{{ pi_microk8s_bin }}", enable, "{{ pool if pi_addon == 'metallb' else pi_addon }}"]
+  when: pi_addon not in pi_enabled_addons
+  register: pi_activation
+  no_log: true
+
+- name: Verify the add-on and discover any new dependencies
+  ansible.builtin.include_tasks: status.yml
+  vars:
+    pi_confirm_addon: "{{ pi_addon }}"
+  when: pi_activation is changed

@@ -1,0 +1,11 @@
+---
+# reset_connection ignores a direct when condition. Gate this include in access.yml.
+- name: Open a fresh SSH session
+  ansible.builtin.meta: reset_connection
+
+- name: Verify that the new session has MicroK8s access
+  ansible.builtin.command: id -nG
+  register: pi_session_groups
+  failed_when: pi_session_groups.rc != 0 or 'microk8s' not in pi_session_groups.stdout.split()
+  changed_when: false
+  no_log: true

@@ -1,0 +1,26 @@
+---
+- name: Validate the inventory before connecting
+  ansible.builtin.import_playbook: validate.yml
+
+- name: Prepare MicroK8s and its registry client on the primary
+  hosts: primary
+  gather_facts: false
+  pre_tasks:
+    - name: Require a preview or a matching primary alias
+      ansible.builtin.assert:
+        that:
+          - pi_install_microk8s is undefined or pi_install_microk8s == inventory_hostname
+          - ansible_check_mode or pi_install_microk8s is defined
+        fail_msg: Preview with --check before selecting a primary with pi_install_microk8s.
+        quiet: true
+
+    - name: Validate the stable channel and explicit HTTP registry endpoint
+      ansible.builtin.import_tasks: tasks/microk8s_settings.yml
+
+    - name: Confirm the host identity
+      ansible.builtin.import_tasks: tasks/identity.yml
+
+  roles:
+    - microk8s
+    - role: registry_client
+      when: pi_snap_active | length > 0 and not (ansible_check_mode and pi_admin is changed)

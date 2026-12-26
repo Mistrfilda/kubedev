@@ -1,0 +1,16 @@
+---
+ansible_connection: ssh
+ansible_ssh_common_args: -o BatchMode=yes -o StrictHostKeyChecking=yes
+ansible_python_interpreter: /usr/bin/python3
+ansible_pipelining: true
+
+pi_timezone: Europe/Prague
+pi_base_packages:
+  - ca-certificates
+  - curl
+  - snapd
+pi_primary_packages:
+  - cron
+  - git
+  - jq
+pi_microk8s_channel: 1.36/stable

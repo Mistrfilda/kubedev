@@ -1,0 +1,44 @@
+---
+- name: Inspect installed revisions before deciding whether to install
+  ansible.builtin.import_tasks: read_snap.yml
+
+- name: Prepare a new installation only when snapd reports no revisions
+  when: pi_snap_revisions | length == 0
+  block:
+    - name: Check for data from an earlier installation
+      ansible.builtin.stat:
+        path: "{{ pi_snap_data }}"
+        get_checksum: false
+        get_mime: false
+      register: pi_old_data
+
+    - name: Preserve any existing data for recovery
+      ansible.builtin.assert:
+        that: not pi_old_data.stat.exists
+        quiet: true
+        fail_msg: MicroK8s data exists without an installed snap. Inspect it before attempting recovery.
+
+    - name: Preview a fresh installation and the subsequent access and registry steps
+      ansible.builtin.debug:
+        msg: >-
+          Would install MicroK8s {{ pi_microk8s_channel }} with classic confinement.
+          User access, readiness and registry checks require the installed snap.
+      changed_when: true
+      when: ansible_check_mode
+
+    - name: Install the selected classic MicroK8s snap
+      ansible.builtin.command:
+        argv: [snap, install, microk8s, --classic, "--channel={{ pi_microk8s_channel }}"]
+      become: true
+      register: pi_snap_install
+      when: not ansible_check_mode
+
+- name: Check the release and active revision after installation
+  ansible.builtin.import_tasks: read_snap.yml
+  when: pi_snap_install is changed
+
+- name: Require an active snap after installation
+  ansible.builtin.assert:
+    that: pi_snap_active | length == 1
+    quiet: true
+  when: not ansible_check_mode

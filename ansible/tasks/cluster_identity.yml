@@ -1,0 +1,39 @@
+---
+- name: Check the active context and namespace before querying the API
+  ansible.builtin.command:
+    argv:
+      - "{{ microk8s }}"
+      - kubectl
+      - config
+      - view
+      - --minify
+      - -o
+      - 'jsonpath={.current-context}/{.contexts[0].context.namespace}'
+  register: target
+  no_log: true
+  changed_when: false
+  check_mode: false
+
+- name: Require the expected context and default namespace
+  ansible.builtin.assert:
+    that: target.stdout in [k8s_context + '/', k8s_context + '/default']
+    fail_msg: Check the MicroK8s context and namespace on the primary.
+    quiet: true
+
+- name: Check the registered node and its Ready condition
+  vars:
+    node_jsonpath: 'jsonpath={.status.conditions[?(@.type=="Ready")].status}/{.status.addresses[?(@.type=="InternalIP")].address}'
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['get', 'node', k8s_node_name, '-o', node_jsonpath] }}"
+  register: node
+  no_log: true
+  changed_when: false
+  check_mode: false
+
+- name: Require a ready node and match the internal address for IPv4 inventory entries
+  ansible.builtin.assert:
+    that:
+      - node.stdout.startswith('True/')
+      - ansible_host is not match('^[0-9.]+$') or ansible_host in node.stdout.split('/')[1].split()
+    quiet: true
+    fail_msg: Check node readiness and the inventory address.

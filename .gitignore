@@ -1,3 +1,4 @@
 .idea
 /docs/cluster.local.md
 /docs/cluster.local.md.bak
+/ansible/private-scripts/

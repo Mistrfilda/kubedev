@@ -1,0 +1,32 @@
+---
+- name: Require the active memory controller after base setup
+  ansible.builtin.command: grep -qw memory /sys/fs/cgroup/cgroup.controllers
+  changed_when: false
+  check_mode: false
+
+- name: Require synchronized system time
+  ansible.builtin.command: timedatectl show -p NTPSynchronized --value
+  register: pi_synchronized
+  failed_when: pi_synchronized.rc != 0 or pi_synchronized.stdout != 'yes'
+  changed_when: false
+  check_mode: false
+
+- name: Check that the registry configuration can be parsed locally on the Pi
+  ansible.builtin.command: /usr/bin/python3 -IB -c 'import tomllib'
+  changed_when: false
+  check_mode: false
+
+- name: Confirm the connected account before granting cluster administration
+  ansible.builtin.command: id -un
+  register: pi_login
+  failed_when: pi_login.rc != 0 or pi_login.stdout != ansible_user
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Install only when the snap is absent
+  ansible.builtin.import_tasks: snap.yml
+
+- name: Prepare and verify access once MicroK8s is installed
+  ansible.builtin.include_tasks: access.yml
+  when: pi_snap_active | length > 0
