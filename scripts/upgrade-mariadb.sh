@@ -44,6 +44,10 @@ on_error() {
 	stop_log_reader
 	printf '\nStopped during %s (exit %s).\n' "$MARIADB_STAGE" "$code" >&2
 	if [[ -n "$MARIADB_RUN_DIR" && -f "$MARIADB_RUN_DIR/state-ready" ]]; then
+		if [[ "$MARIADB_STAGE" == preflight ]]; then
+			printf 'Rollback preflight failed. Saved state was not modified.\n' >&2
+			exit "$code"
+		fi
 		save result failed
 		printf 'Saved state: %s\nWorkloads may still be paused. Recover with:\n' "$MARIADB_RUN_DIR" >&2
 		printf 'sudo bash %q rollback %q\n' "$KUBEDEV_ROOT/scripts/upgrade-mariadb.sh" "$MARIADB_RUN_DIR" >&2
@@ -161,21 +165,15 @@ restore_application() {
 }
 
 check_storage() {
-	local claim allow_missing="${1:-no}"
-	[[ "$(k get pvc mariadb-pvc -o jsonpath='{.status.phase}')" == Bound ]] || die 'mariadb-pvc is not Bound.'
-	MARIADB_PV="$(k get pvc mariadb-pvc -o jsonpath='{.spec.volumeName}')"
-	MARIADB_PVC_UID="$(k get pvc mariadb-pvc -o jsonpath='{.metadata.uid}')"
-	MARIADB_DATA_DIR="$(k get pv "$MARIADB_PV" -o jsonpath='{.spec.hostPath.path}')"
-	claim="$(k get pv "$MARIADB_PV" -o jsonpath='{.spec.claimRef.namespace}/{.spec.claimRef.name}')"
-	[[ "$claim" == default/mariadb-pvc ]] || die 'The PV belongs to another claim.'
-	[[ "$MARIADB_DATA_DIR" == /*/default-mariadb-pvc-* && ! -L "$MARIADB_DATA_DIR" ]] || die 'Unexpected local MariaDB hostPath.'
-	if [[ "$allow_missing" != yes || -e "$MARIADB_DATA_DIR" ]]; then
-		[[ -d "$MARIADB_DATA_DIR" ]] || die 'The MariaDB data directory is missing or is not a directory.'
-	fi
-	[[ "$(readlink -f "$MARIADB_DATA_DIR")" == "$MARIADB_DATA_DIR" ]] || die 'The data directory must not contain symlinks.'
+	local identity
+	identity="$(python3 -B "$KUBEDEV_ROOT/scripts/check-mariadb-storage.py" --microk8s "$MICROK8S_BIN" --print-identity "$@")"
+	IFS=$'\t' read -r MARIADB_PV MARIADB_PV_UID MARIADB_PVC_UID MARIADB_NODE_UID MARIADB_DATA_DIR <<< "$identity"
+	[[ -n "$MARIADB_PV" && -n "$MARIADB_PV_UID" && -n "$MARIADB_PVC_UID" && -n "$MARIADB_NODE_UID" && -n "$MARIADB_DATA_DIR" ]] || die 'Incomplete storage identity.'
 	[[ "$MARIADB_STATE_ROOT" != "$MARIADB_DATA_DIR" && "$MARIADB_STATE_ROOT" != "$MARIADB_DATA_DIR/"* ]] || die 'Backups must be outside the data directory.'
 	if [[ -n "$MARIADB_RUN_DIR" ]]; then
-		[[ "$(load pvc-uid)" == "$MARIADB_PVC_UID" && "$(load pv)" == "$MARIADB_PV" && "$(load data-dir)" == "$MARIADB_DATA_DIR" ]] || die 'The PVC or data directory changed since the saved upgrade.'
+		[[ "$(load pvc-uid)" == "$MARIADB_PVC_UID" && "$(load pv)" == "$MARIADB_PV" &&
+			"$(load pv-uid)" == "$MARIADB_PV_UID" && "$(load node-uid)" == "$MARIADB_NODE_UID" &&
+			"$(load data-dir)" == "$MARIADB_DATA_DIR" ]] || die 'The node, binding or data directory changed since the saved upgrade.'
 	fi
 }
 
@@ -185,7 +183,7 @@ upgrade() {
 	[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Pin an exact MariaDB version in Dockerfile.'
 	image="$(awk '$2 == "image:" { print $3 }' "$KUBEDEV_ROOT/deployment/mariadb-deployment.yaml")"
 	[[ "$image" == "localhost:32000/my-mariadb:$version" ]] || die 'Dockerfile and manifest versions differ.'
-	[[ "$(k get statefulset/mariadb -o jsonpath='{.spec.replicas}')" == 1 ]] || die 'Start with the existing MariaDB instance running.'
+	check_storage --require-primary
 	k exec mariadb-0 -- healthcheck.sh --connect --innodb_initialized
 	current_image="$(k get statefulset/mariadb -o jsonpath='{.spec.template.spec.containers[?(@.name=="mariadb")].image}')"
 	current_version="$(database_version)"
@@ -193,7 +191,6 @@ upgrade() {
 		printf 'MariaDB %s is already deployed.\n' "$version"
 		return
 	fi
-	check_storage
 	[[ -f "$MARIADB_DATA_DIR/ibdata1" ]] || die 'The existing InnoDB data files are missing.'
 	data_kb="$(du -sk --apparent-size "$MARIADB_DATA_DIR" | awk '{print $1}')"
 	free_kb="$(df -Pk "$MARIADB_STATE_ROOT" | awk 'NR == 2 {print $4}')"
@@ -205,7 +202,9 @@ upgrade() {
 	save original-version "$current_version"
 	save target-version "$version"
 	save pv "$MARIADB_PV"
+	save pv-uid "$MARIADB_PV_UID"
 	save pvc-uid "$MARIADB_PVC_UID"
+	save node-uid "$MARIADB_NODE_UID"
 	save data-dir "$MARIADB_DATA_DIR"
 	for workload in php nginx; do
 		replicas="$(k get "deployment/$workload-deployment" -o jsonpath='{.spec.replicas}')"
@@ -219,22 +218,30 @@ upgrade() {
 		[[ "$app_version" == "$current_version" && "$tables" =~ ^[0-9]+$ && "$tables" -gt 0 ]] || die 'Could not establish the application database baseline.'
 		save table-count "$tables"
 	fi
+	check_storage --require-primary
 	save state-ready yes
 	save result running
 	printf 'Recovery state and backup: %s\n' "$MARIADB_RUN_DIR"
-	k patch pv "$MARIADB_PV" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}'
+	k patch pv "$MARIADB_PV" --type=json -p "[
+		{\"op\":\"test\",\"path\":\"/metadata/uid\",\"value\":\"$MARIADB_PV_UID\"},
+		{\"op\":\"test\",\"path\":\"/spec/claimRef/uid\",\"value\":\"$MARIADB_PVC_UID\"},
+		{\"op\":\"replace\",\"path\":\"/spec/persistentVolumeReclaimPolicy\",\"value\":\"Retain\"}
+	]"
 	pause_jobs
 	stop_application
 	stop_database yes
 	phase 'Saving the stopped database'
+	check_storage --require-primary --pod stopped
 	tar --numeric-owner -cpf "$MARIADB_RUN_DIR/datadir.tar.partial" -C "$MARIADB_DATA_DIR" .
 	tar -tf "$MARIADB_RUN_DIR/datadir.tar.partial" > /dev/null
 	mv "$MARIADB_RUN_DIR/datadir.tar.partial" "$MARIADB_RUN_DIR/datadir.tar"
 	sha256sum "$MARIADB_RUN_DIR/datadir.tar" > "$MARIADB_RUN_DIR/datadir.sha256"
 	save backup-ready yes
 	phase 'Upgrading MariaDB'
+	check_storage --require-primary --pod stopped
 	save upgrade-attempted yes
 	MARIADB_MICROK8S_BIN="$MICROK8S_BIN" bash "$KUBEDEV_ROOT/scripts/deploy-mariadb.sh"
+	check_storage --require-primary
 	k logs mariadb-0 --tail=100 > "$MARIADB_RUN_DIR/upgrade.log"
 	restore_application "$version"
 	save result completed
@@ -244,8 +251,11 @@ upgrade() {
 
 rollback() {
 	local original_version restore_dir failed_dir
+	local -a recovery_options=(--pod optional)
 	[[ -f "$MARIADB_RUN_DIR/state-ready" ]] || die 'This directory has no completed state snapshot.'
-	if [[ -f "$MARIADB_RUN_DIR/upgrade-attempted" ]]; then check_storage yes; else check_storage; fi
+	[[ -s "$MARIADB_RUN_DIR/pv-uid" && -s "$MARIADB_RUN_DIR/node-uid" ]] || die 'Saved state lacks PV or node identity. Verify the original volume and host manually before recovery.'
+	if [[ -f "$MARIADB_RUN_DIR/upgrade-attempted" ]]; then recovery_options+=(--allow-missing); fi
+	check_storage "${recovery_options[@]}"
 	original_version="$(load original-version)"
 	if [[ -f "$MARIADB_RUN_DIR/upgrade-attempted" ]]; then
 		[[ -f "$MARIADB_RUN_DIR/backup-ready" ]] || die 'No verified pre-upgrade backup is available.'
@@ -257,11 +267,14 @@ rollback() {
 	pause_jobs
 	stop_application
 	stop_database no
+	recovery_options[1]=stopped
+	check_storage "${recovery_options[@]}"
 	if [[ -f "$MARIADB_RUN_DIR/upgrade-attempted" ]]; then
 		phase 'Restoring the original data directory'
 		restore_dir="$(mktemp -d "$MARIADB_DATA_DIR.restore.XXXXXXXX")"
 		tar --numeric-owner --same-owner -xpf "$MARIADB_RUN_DIR/datadir.tar" -C "$restore_dir"
 		[[ -f "$restore_dir/ibdata1" ]] || die 'The restored archive is missing InnoDB files.'
+		check_storage --pod stopped --allow-missing
 		failed_dir="$MARIADB_DATA_DIR.failed.$(date -u +%Y%m%dT%H%M%SZ).$$"
 		if [[ -d "$MARIADB_DATA_DIR" ]]; then
 			mv "$MARIADB_DATA_DIR" "$failed_dir"
@@ -272,6 +285,7 @@ rollback() {
 	k set image statefulset/mariadb "mariadb=$(load original-image)"
 	k scale statefulset mariadb --replicas=1
 	k rollout status statefulset/mariadb --timeout=300s
+	check_storage
 	k exec mariadb-0 -- healthcheck.sh --connect --innodb_initialized
 	[[ "$(database_version)" == "$original_version" ]] || die 'The restored MariaDB version does not match the backup.'
 	restore_application "$original_version"
@@ -288,14 +302,13 @@ esac
 
 [[ "$(id -u)" == 0 ]] || die 'Run this script on the Raspberry Pi with sudo bash.'
 [[ "$MARIADB_JOB_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || die 'MARIADB_JOB_TIMEOUT must be a positive number of seconds.'
-for tool_name in tar sha256sum flock readlink du df awk grep mktemp timeout; do
+for tool_name in python3 hostname tar sha256sum flock readlink du df awk grep mktemp timeout; do
 	command -v "$tool_name" > /dev/null || die "Missing required command: $tool_name"
 done
 MICROK8S_BIN="$(command -v microk8s || true)"
 if [[ -z "$MICROK8S_BIN" && -x /snap/bin/microk8s ]]; then MICROK8S_BIN=/snap/bin/microk8s; fi
 [[ -n "$MICROK8S_BIN" ]] || die 'MicroK8s is not installed on this host.'
 KUBECTL=("$MICROK8S_BIN" kubectl --context=microk8s --namespace=default)
-[[ "$(k get nodes -o jsonpath='{.items[*].metadata.name}')" == "$(hostname -s)" ]] || die 'Run on the single MicroK8s node itself.'
 mkdir -p "$MARIADB_STATE_ROOT"
 MARIADB_STATE_ROOT="$(readlink -f "$MARIADB_STATE_ROOT")"
 chmod 700 "$MARIADB_STATE_ROOT"

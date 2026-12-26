@@ -19,18 +19,39 @@ The script builds an ARM64 image from `docker/mysql/Dockerfile` and pushes
 `my-mariadb:11.4.13` to the local registry. For the next upgrade, update the exact
 version in both the Dockerfile and the manifest. The scripts check that they match.
 
-## 2. Run the full upgrade on the Raspberry Pi
+## 2. Verify the storage owner on the primary Pi
+
+Finish [primary placement](ansible.md#workload-placement) first. Use the same
+checkout for both scripts and their Python helpers. This check is read-only.
+
+```bash
+sudo python3 -B scripts/check-mariadb-storage.py --require-primary
+```
+
+The local hostname must match one Ready, schedulable node and its hostname label.
+Only that node may have `kubedev.io/primary=true`. The check follows
+`default/mariadb-pvc` to its bound `microk8s-hostpath` PV, verifies the claim
+UID in both directions and requires one hostname in the PV's required affinity.
+It checks the real local path, the StatefulSet mount and the running pod's owner,
+node and claim. Another pod using the same claim blocks maintenance.
+
+On a new installation, the [claim manifest](../volumes/mariadb-pvc.yaml)
+uses dynamic provisioning with the first consumer. Never reapply it to change
+a bound claim. The old static `mariadb-pv` is unrelated to the running database.
+
+## 3. Run the full upgrade on the primary Pi
 
 ```bash
 sudo bash scripts/upgrade-mariadb.sh
 ```
 
-The script targets this single-node MicroK8s cluster and the `default` namespace.
-It needs root privileges to copy data from the hostPath volume. It performs the
-following steps automatically.
+The script targets the `microk8s` context and the `default` namespace. Additional
+workers may be present. Run it as root on the verified storage owner so it can
+copy the stopped database. It performs the following steps automatically.
 
 1. Check the host, database and available disk space, then pull the new image before downtime begins.
-2. Record the original image, replica counts and list of enabled CronJobs.
+2. Record the node, PV and PVC UIDs, volume name, data path, original image,
+   replica counts and list of enabled CronJobs.
 3. Suspend scheduled application jobs and wait for running jobs to finish.
 4. Stop the application and MariaDB and verify that MariaDB shut down cleanly.
 5. Save the entire data directory and its checksum in `/var/tmp/kubedev-mariadb/upgrade.*`.
@@ -61,7 +82,13 @@ For example, the command may look like this.
 sudo bash scripts/upgrade-mariadb.sh rollback /var/tmp/kubedev-mariadb/upgrade.ABCDEFGH
 ```
 
-Replace the example directory with the actual path from the output.
+Replace the example directory with the actual path from the output. The script
+rechecks the saved identities before stopping workloads and before restoring
+files. A missing database pod is allowed during recovery only when storage
+ownership is still conclusive. If an older run lacks `node-uid` or `pv-uid`,
+automatic rollback stops. Preserve that run and verify the original host, data
+and backup manually. Do not populate missing IDs from a replacement cluster.
+
 You can also roll back after a successful upgrade. If deployment of the new version
 has yet to begin, rollback simply resumes normal operation. If deployment has
 already started, rollback verifies the archive, stops writes, restores the full

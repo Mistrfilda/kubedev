@@ -39,10 +39,7 @@ if [[ -n "$MARIADB_ENABLED_CRONJOBS" || -n "$MARIADB_ACTIVE_JOBS" ]]; then
 	exit 1
 fi
 
-if [[ "$("${KUBECTL[@]}" get pvc mariadb-pvc -o jsonpath='{.status.phase}')" != "Bound" ]]; then
-	printf 'The existing mariadb-pvc must be Bound. No volumes will be created.\n' >&2
-	exit 1
-fi
+python3 -B "$KUBEDEV_ROOT/scripts/check-mariadb-storage.py" --microk8s "${KUBECTL[0]}" --require-primary --pod stopped
 
 "${KUBECTL[@]}" apply -f "$KUBEDEV_ROOT/deployment/mariadb-deployment.yaml"
 "${KUBECTL[@]}" rollout status statefulset/mariadb --timeout=900s

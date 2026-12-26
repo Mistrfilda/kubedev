@@ -27,7 +27,10 @@ Even a cleanup preview can contact the live registry or read backup metadata on 
   separate from the upgrade on the Pi. Preserve the previous image and an off-host backup.
 - [upgrade-mariadb.sh](../../../scripts/upgrade-mariadb.sh) orchestrates the outage.
   Its deploy step assumes stopped workloads and a bound `default/mariadb-pvc`. Resolve the
-  actual PV and host path from that claim. Keep the saved volume identity checks intact.
+  actual PV and host path from that claim. Before upgrade, run the read-only
+  `sudo python3 -B scripts/check-mariadb-storage.py --require-primary` on the owner.
+  Keep the node, PV and claim UID checks intact even with the database stopped.
+  Preserve legacy run directories without those IDs for manual recovery.
 - If SSH drops, check whether the process is still running. Inspect the matching run's `phase`
   and `result` under `/var/tmp/kubedev-mariadb/upgrade.*` before deciding on recovery.
   Preserve the run directory and avoid starting a second upgrade or a Tracker rollout.

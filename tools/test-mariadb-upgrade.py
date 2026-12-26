@@ -25,6 +25,56 @@ def write_state(root, state):
 	path.replace(root / "state.json")
 
 
+def storage_response(resource, state):
+	case = state["case"]
+	node = "node-a"
+	uid = "other-pvc" if case == "pvc_changed" else "original-pvc"
+	if resource == "nodes":
+		print(node, "other-node" if case == "node_changed" else "node-uid",
+		      "other" if case == "hostname_changed" else node,
+		      "" if case == "missing_label" else "true", "",
+		      "False" if case == "not_ready" else "True", "true" if case == "cordoned" else "", sep="\t")
+		if case != "single_node":
+			print("worker", "worker-uid", node if case == "ambiguous_hostname" else "worker",
+			      "true" if case == "duplicate_label" else "", "", "True", "", sep="\t")
+	elif resource == "pvc/mariadb-pvc":
+		print(json.dumps({
+			"metadata": {"name": "mariadb-pvc", "namespace": "default", "uid": uid},
+			"spec": {"volumeName": "pvc-" + uid, "storageClassName": "microk8s-hostpath"},
+			"status": {"phase": "Bound"},
+		}))
+	elif resource == "pv/pvc-" + uid:
+		names = ["worker"] if case == "remote_pv" else [node]
+		if case == "multiple_owners":
+			names.append("worker")
+		terms = [{"matchExpressions": [{"key": "kubernetes.io/hostname", "operator": "In", "values": names}]}]
+		if case == "alternate_term":
+			terms.append({"matchExpressions": [{"key": "role", "operator": "Exists"}]})
+		changed = case == "pv_changed" or (case == "changed_while_stopping" and not state["db_replicas"])
+		path = state["data_dir"].replace("original-pvc", uid)
+		print(json.dumps({
+			"metadata": {"name": "pvc-" + uid, "uid": "other-volume" if changed else "pv-uid"},
+			"spec": {
+				"storageClassName": "microk8s-hostpath",
+				"claimRef": {"name": "mariadb-pvc", "namespace": "default", "uid": "unrelated" if case == "bad_claim_uid" else uid},
+				"hostPath": {"path": path + "-wrong" if case == "wrong_path" else path},
+				"nodeAffinity": {} if case == "missing_affinity" else {"required": {"nodeSelectorTerms": terms}},
+			},
+			"status": {"phase": "Bound"},
+		}))
+	elif resource == "statefulset/mariadb":
+		print("sts-uid", state["db_replicas"], "true" if state["version"].startswith("11.") else "",
+		      "other" if case == "wrong_template" else "mariadb-pvc", "/var/lib/mysql", sep="\t")
+	elif resource == "pods":
+		if state["db_replicas"] and case != "missing_pod":
+			claim = "wrong" if case == "wrong_claim" else "mariadb-pvc"
+			print("mariadb-0", "worker" if case == "wrong_pod" else node, claim, "sts-uid", claim, "/var/lib/mysql", sep="\t")
+		if case == "extra_writer":
+			print("other", node, "mariadb-pvc", "job-uid", "", "", sep="\t")
+	else:
+		raise AssertionError(resource)
+
+
 def mock_command(name, args):
 	root = Path(os.environ["MARIADB_TEST_ROOT"])
 	state = json.loads((root / "state.json").read_text())
@@ -34,7 +84,7 @@ def mock_command(name, args):
 	if name == "id":
 		print("501" if case == "not_root" else "0")
 	elif name == "hostname":
-		print("macbook" if case == "wrong_host" else "raspberrypi5")
+		print("worker" if case == "wrong_host" else "node-a")
 	elif name == "flock":
 		return 1 if case == "locked" else 0
 	elif name == "readlink":
@@ -81,21 +131,12 @@ def mock_command(name, args):
 		cmd = args[3:]
 		if cmd[0] == "get":
 			resource = cmd[1]
-			if resource == "nodes":
-				print("raspberrypi5")
+			if resource in ("nodes", "pvc/mariadb-pvc") or resource.startswith("pv/") or ".metadata.uid" in cmd[-1] or ".spec.nodeName" in cmd[-1]:
+				storage_response(resource, state)
 			elif resource.startswith("statefulset/"):
 				print(state["db_replicas"] if "replicas" in cmd[-1] else state["image"])
 			elif resource.startswith("deployment/"):
 				print(state["php" if "php-" in resource else "nginx"])
-			elif resource == "pvc":
-				if "phase" in cmd[-1]:
-					print("Bound")
-				elif "volumeName" in cmd[-1]:
-					print("test-pv")
-				else:
-					print("other-pvc" if case == "pvc_changed" else "original-pvc")
-			elif resource == "pv":
-				print(state["data_dir"] if "hostPath" in cmd[-1] else "default/mariadb-pvc")
 			elif resource == "cronjobs":
 				print("\n".join(k for k, suspended in state["cronjobs"].items() if not suspended))
 			elif resource == "jobs":
@@ -120,6 +161,9 @@ def mock_command(name, args):
 		elif cmd[0] == "patch":
 			if cmd[1] == "cronjob":
 				state["cronjobs"][cmd[2]] = json.loads(cmd[-1])["spec"]["suspend"]
+			elif cmd[1] == "pv":
+				assert cmd[2] == "pvc-original-pvc" and "--type=json" in cmd
+				assert [op["value"] for op in json.loads(cmd[-1])] == ["pv-uid", "original-pvc", "Retain"]
 			write_state(root, state)
 		elif cmd[0] == "scale":
 			replicas = int(cmd[-1].split("=")[1])
@@ -175,17 +219,20 @@ class Fixture:
 		self.project = self.root / "project"
 		for directory in ["scripts", "docker/mysql", "deployment"]:
 			(self.project / directory).mkdir(parents=True, exist_ok=True)
-		for name in ["upgrade-mariadb.sh", "deploy-mariadb.sh", "build-mariadb.sh"]:
+		for name in ["upgrade-mariadb.sh", "deploy-mariadb.sh", "build-mariadb.sh", "check-mariadb-storage.py"]:
 			shutil.copyfile(project / "scripts" / name, self.project / "scripts" / name)
+		helper = (project / "scripts/hostpath.py").read_text()
+		(self.project / "scripts/hostpath.py").write_text(helper.replace("/var/snap/microk8s/common/default-storage", str(self.root / "storage")))
 		(self.project / "docker/mysql/Dockerfile").write_text("FROM mariadb:11.4.13\n")
 		(self.project / "deployment/mariadb-deployment.yaml").write_text("- image: localhost:32000/my-mariadb:11.4.13\n")
-		self.data = self.root / "storage/default-mariadb-pvc-test"
+		self.data = self.root / "storage/default-mariadb-pvc-pvc-original-pvc"
 		self.data.mkdir(parents=True)
 		(self.data / "ibdata1").write_text("original-data")
 		self.original_cronjobs = {"php-consumer": False, "php-download": False, "php-already-paused": True, "unrelated": False}
 		write_state(self.root, {"case": case, "db_replicas": 1, "php": php, "nginx": nginx, "cronjobs": self.original_cronjobs, "image": "localhost:32000/my-mariadb:1.0", "version": "10.5.26-MariaDB", "data_dir": str(self.data), "job_polls": 0})
 		self.bin = self.root / "bin"
 		self.bin.mkdir()
+		(self.bin / "python3").symlink_to(sys.executable)
 		mock_source = "#!" + sys.executable + "\n" + Path(__file__).read_text().split("\n", 1)[1]
 		for name in MOCK_COMMANDS:
 			path = self.bin / name
@@ -244,17 +291,56 @@ def main():
 		assert (fixture.data / "ibdata1").read_text() == "original-data"
 		assert any(fixture.data.parent.glob("*.failed.*"))
 
-	check("upgrade and full rollback", success)
+	check("two-node upgrade and full rollback", success)
+	check("single-node upgrade and full rollback", lambda f: success(f, case="single_node"))
 	check("preserve zero application replicas", lambda f: success(f, 0, 0))
 	check("preserve multiple application replicas", lambda f: success(f, 2, 3))
 	check("wait for running jobs", lambda f: success(f, case="jobs_finish"))
 
-	for case in ["not_root", "wrong_host", "locked", "disk_full", "pull_error"]:
+	for case in [
+		"not_root", "wrong_host", "locked", "disk_full", "pull_error", "missing_affinity",
+		"ambiguous_hostname", "hostname_changed", "multiple_owners", "remote_pv", "alternate_term",
+		"bad_claim_uid", "wrong_path", "missing_label", "duplicate_label", "missing_pod",
+		"wrong_pod", "wrong_claim", "extra_writer", "wrong_template", "symlink", "not_ready", "cordoned",
+	]:
 		def preflight(folder, case=case):
 			fixture = Fixture(folder, project, case)
+			if case == "symlink":
+				other = fixture.data.with_name("elsewhere")
+				fixture.data.rename(other)
+				fixture.data.symlink_to(other)
 			assert fixture.run().returncode != 0
 			assert not fixture.mutations()
+			if case not in ("disk_full", "pull_error"):
+				assert not any(call[:2] == ["microk8s", "ctr"] for call in fixture.calls())
 		check("preflight: " + case, preflight)
+
+	def deploy_without_label(folder):
+		fixture = Fixture(folder, project, "missing_label", 0, 0)
+		state = fixture.state()
+		state.update(db_replicas=0, cronjobs={})
+		write_state(fixture.root, state)
+		result = fixture.run(script="deploy-mariadb.sh")
+		assert result.returncode != 0 and "primary" in result.stderr, result.stderr
+		assert not fixture.mutations()
+	check("direct deploy rejects missing primary label", deploy_without_label)
+
+	def stopped_rollback(folder):
+		fixture = Fixture(folder, project, "changed_while_stopping")
+		assert fixture.run().returncode != 0
+		assert fixture.state()["db_replicas"] == 0
+		assert not (fixture.run_dir() / "backup-ready").exists()
+		assert not any(call[0] == "tar" for call in fixture.calls())
+		before = len(fixture.mutations())
+		for case in ("missing_affinity", "remote_pv", "pv_changed", "node_changed", "extra_writer"):
+			fixture.set_case(case)
+			assert fixture.run("rollback", str(fixture.run_dir())).returncode != 0
+			assert len(fixture.mutations()) == before
+		fixture.set_case("ok")
+		assert_success(fixture.run("rollback", str(fixture.run_dir())))
+		assert fixture.state()["db_replicas"] == 1
+		assert fixture.state()["cronjobs"] == fixture.original_cronjobs
+	check("stop before backup on changed PV and recover a stopped database only on its owner", stopped_rollback)
 
 	for case in ["jobs_stuck", "orphan_job", "pod_api_error", "pod_stuck", "unclean_shutdown", "backup_error", "apply_error", "rollout_error", "health_error", "wrong_version", "app_error", "table_mismatch"]:
 		def failure(folder, case=case):
@@ -312,19 +398,23 @@ def main():
 			assert (fixture.data / "ibdata1").read_text() == "original-data"
 		check("repeat interrupted rollback: " + case, interrupted_restore)
 
-	for case in ["corrupt_backup", "pvc_changed"]:
+	for case in ["corrupt_backup", "pvc_changed", "pv_changed", "node_changed", "legacy_state"]:
 		def invalid_restore(folder, case=case):
 			fixture = Fixture(folder, project)
 			assert_success(fixture.run())
 			if case == "corrupt_backup":
 				with (fixture.run_dir() / "datadir.tar").open("ab") as archive:
 					archive.write(b"corrupted")
+			elif case == "legacy_state":
+				(fixture.run_dir() / "pv-uid").unlink()
+				(fixture.run_dir() / "node-uid").unlink()
 			else:
 				fixture.set_case(case)
 			before = len(fixture.mutations())
 			assert fixture.run("rollback", str(fixture.run_dir())).returncode != 0
 			assert len(fixture.mutations()) == before
 			assert (fixture.data / "ibdata1").read_text() == "upgraded-data"
+			assert (fixture.run_dir() / "result").read_text().strip() == "completed"
 		check("reject unsafe restore: " + case, invalid_restore)
 
 	def build_failure(folder):
