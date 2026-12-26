@@ -33,6 +33,7 @@ to manage applications.
 - [x] Prepare the [dedicated NFS export and CSI driver](nfs.md), a non-default `nfs-shared` StorageClass and an isolated test PVC. Preview on the primary.
 - [x] Install the server, client, driver and StorageClass. Repeat the preview and verify existing bindings and the default class.
 - [x] Run the [two-pod test](../storage/nfs-smoke.yaml) on the primary and verify data across the mounts.
+- [x] Remove the [test resources](nfs.md#inspect-the-results), including the retained PV and marker directory. Verify all other PVC bindings.
 - [x] Configure the [read-only OAuth export and prebound PV](nfs.md#prepare-the-oauth-export) and verify that repeat previews show zero changes.
 
 ### 3. Add a worker

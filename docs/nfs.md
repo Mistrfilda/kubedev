@@ -6,9 +6,9 @@ The [smoke test](../storage/nfs-smoke.yaml) uses a new namespace, one `ReadWrite
 PVC and two pods. This stage targets the current **single-node** cluster.
 
 **Verified on 26 December 2026.** The writer and read-only reader both succeeded
-on the primary. The test namespace and its PVC were left in place for inspection.
-Use the [status commands](#inspect-the-results) to inspect this run.
-Testing across nodes still requires a worker.
+on the primary. After inspection, we removed the two pods, test PVC, namespace,
+retained PV and its marker directory. The [status commands](#inspect-the-results)
+apply to future runs. Testing across nodes still requires a worker.
 
 ## Preview from the Mac
 
@@ -101,9 +101,12 @@ On the Pi, check the test claim, both pods and the reader's confirmation.
 
 The play leaves the test resources available for inspection. After a failure,
 check the last completed step before doing anything else. For retirement, verify
-the namespace contains only this test, record the test PV and subdirectory,
-then remove only the test resources. The [Retain policy](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#retain)
-leaves the PV and backing files for separate manual reclamation after claim deletion.
+the namespace contains only this test and the usual system objects. Record the
+claim UID, PV and CSI subdirectory before removing the pods, claim and namespace.
+The [Retain policy](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#retain)
+leaves the PV and backing files in place. Before removing the released PV, match
+its claim UID and subdirectory to the recorded values. Remove only the known
+`kubedev-nfs-smoke` marker and its empty directory. Stop if anything else is present.
 
 Before adding another node, extend the export allowlist and install the worker client.
 After the join, test a writer and reader on separate nodes before scheduling any

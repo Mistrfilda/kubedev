@@ -74,9 +74,9 @@ The static PVs `mariadb-pv`, `my-pt-log-pv` and `uptime-kuma-pv` defined in
 | `container-registry/registry-claim` | Local images | `Delete` |
 
 On 26 December 2026 the [NFS pilot](nfs.md) added the NFS CSI driver in
-`kube-system` and a ninth PVC, `kubedev-nfs-test/nfs-smoke`, using `nfs-shared`
-with `Retain`. The two test pods ran on the primary. The eight original claims
-kept their bindings and `microk8s-hostpath` remained the default.
+`kube-system` and the `nfs-shared` StorageClass. Both test pods ran on the
+primary. After cleanup of the test namespace, PV and directory, all 12 remaining
+claims kept their bindings. `microk8s-hostpath` remained the default.
 
 The [Tracker migration](pvc-migration.md) added four active PVCs in `default`.
 All use `Retain`. The old hostpath copies contain data only up to the switch.
