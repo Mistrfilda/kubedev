@@ -38,7 +38,9 @@ to manage applications.
 
 ### 3. Add a worker
 
-- [ ] Complete the [pre-join checks](#before-admitting-the-first-worker), including MariaDB upgrade and rollback tests.
+- [x] Verify MariaDB volume ownership on the primary and simulate upgrade and rollback with two nodes.
+- [x] Apply [workload placement](#workload-placement) on the primary. Verify the four local disks, registry and all Tracker job templates.
+- [ ] Complete the remaining [pre-join checks](#before-admitting-the-first-worker) for networking, ingress and registry access.
 - [ ] Automate worker setup and a worker-only join. Verify that a repeat run skips the join.
 - [ ] Run the [Gotenberg test](#joining-testing-and-removing-a-worker), retire the worker and rejoin it.
 
@@ -113,6 +115,48 @@ the running pods. Recheck the live bindings and node affinity before changing pl
 
 Before moving work, measure CPU, memory and disk pressure. Keep a new worker
 unschedulable until the storage access and local workload placement checks pass.
+
+## Workload placement
+
+After `site.yml` has prepared the primary and the built-in registry is ready,
+run the separate [placement play](../ansible/placement.yml) **before** deploying
+applications or admitting a worker. Preview from the Mac, check the selected
+inventory and apply to the primary alias only.
+
+```bash
+inventory="$HOME/.config/kubedev/inventory.yml"
+ansible-playbook -i "$inventory" ansible/placement.yml --check
+ansible-playbook -i "$inventory" ansible/placement.yml -e pi_prepare_placement=pi_a
+ansible-playbook -i "$inventory" ansible/placement.yml --check
+```
+
+The play checks node identity, the default storage class and the existing
+hostpath bindings before labeling the primary. It patches only the registry
+Deployment managed by the MicroK8s add-on. The first patch restarts the registry.
+Repeat the preview after an add-on change. Expect `changed=0` once configured.
+
+| Required node label | Workloads | Who may receive it |
+|---|---|---|
+| `kubedev.io/primary=true` | MariaDB, RabbitMQ, Uptime Kuma, registry and Valkey | Only the verified primary |
+| `kubedev.io/tracker-nfs=true` | PHP, Nginx, Morris and all 17 Tracker CronJobs | Currently only the primary |
+
+The [deployment checks](../scripts/check-placement.py) reject a second primary or
+a worker with the Tracker label. Before allowing that label on a worker, extend
+the NFS client allowlist and checks, test both exports and verify mount permissions
+with the application UIDs. The label alone grants no storage access. Gotenberg
+has no node selector. Keep the NFS server and host cron jobs on the primary.
+
+Application manifests own their pod selectors. Changing an existing selector
+replaces pods. Schedule a maintenance window, preserve the original schedule states,
+pause enabled jobs and drain consumers before restarting database dependencies.
+A Valkey restart clears sessions. Avoid applying an entire workload manifest to
+change only a selector, especially for MariaDB. Verify readiness, application
+connectivity and volume identities before restoring the original schedules.
+
+On 26 December 2026 the single-node cluster passed those checks after the selector
+rollout. All eight PVCs kept their bindings. The four local PVs require the
+primary hostname. The four NFS claims, read-only OAuth mount, 13 enabled schedules
+and four suspended schedules were preserved. Cross-node scheduling remains untested.
 
 ## First boot and SSH access
 
@@ -542,21 +586,14 @@ cause an automatic drain, reset or deletion.
 
 ### Before admitting the first worker
 
-1. **Fix the MariaDB maintenance guard.** [The upgrade script](../scripts/upgrade-mariadb.sh)
-   compares the entire node list to the local hostname before both upgrade and rollback.
-   Even an idle second node breaks that check. Finish pending recovery work first.
-   Replace the node-count assumption with proof that the local machine owns the bound
-   PV. Match the node to the PV's required affinity, the pod's node when present,
-   the claim UID, PV identity and real local path. Keep the lock and saved-state checks.
-   Stop on ambiguity, including a rollback with no pod and inconclusive volume ownership.
-   Extend [the offline tests](../tools/test-mariadb-upgrade.py) for two nodes, wrong
-   host, changed binding, missing affinity and recovery with a stopped database.
-2. **Protect placement.** Check all bound PVs, including the registry. The three
-   static PVs in Git were unbound and lack node affinity. Avoid accidental binding on
-   a new node. Plan for [first-consumer binding](https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-binding-mode)
-   on fresh installs. Use [node labels and placement rules](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/)
-   for workloads that must stay on the primary. Check add-ons separately. Avoid relying
-   on a post-join cordon to prevent the first scheduling decision.
+1. **Verify the [MariaDB storage owner](mysql.md#2-verify-the-storage-owner-on-the-primary-pi).**
+   Finish any pending recovery first. Run the read-only guard on the primary and
+   [simulate upgrades and rollback](../tools/test-mariadb-upgrade.py) offline.
+2. **Recheck [placement](#workload-placement).** Use the separate preview and check
+   all bound PVs, including the registry. Keep the three unbound static PVs out of
+   fresh installations. Use [first-consumer binding](https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-binding-mode)
+   with the default `microk8s-hostpath` class. Do not rely on a post-join cordon to
+   prevent the first scheduling decision.
 3. **Check the network and ingress address.** Use distinct stable node addresses and
    a dedicated, reserved MetalLB address outside DHCP and node addresses. If the current
    pool overlaps a host address, plan the change and test DNS and ingress separately

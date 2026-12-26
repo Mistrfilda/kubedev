@@ -53,6 +53,13 @@ The cluster assigns NodePorts to RabbitMQ, Morris and Uptime Kuma. After restori
 a Service, check its ports in the Services listing and verify the clients and monitors
 that depend on it.
 
+## Workload placement
+
+The [primary placement play](ansible.md#workload-placement) labels the Pi and
+pins the registry add-on. MariaDB, RabbitMQ, Uptime Kuma, Valkey and the registry
+require `kubedev.io/primary=true`. Tracker web, Morris and the job templates
+require `kubedev.io/tracker-nfs=true`. Only the primary currently has either label.
+
 ## Data storage
 
 After the Tracker migration and cleanup on 26 December 2026, eight PVCs remained
@@ -61,6 +68,9 @@ bound. Four use `microk8s-hostpath`, the default storage class. Their data is un
 The static PVs `mariadb-pv`, `my-pt-log-pv` and `uptime-kuma-pv` defined in
 [volumes/](../volumes/) were unbound (`Available`). A backup of only `/mnt/data`,
 `/mnt/logs` and `/mnt/kuma` would have missed the data these services used.
+The four bound hostpath PVs have required affinity to the primary hostname.
+For fresh installs, use dynamic `microk8s-hostpath` with `WaitForFirstConsumer`.
+Do not apply the historical static PVs or replace existing bound claims.
 
 | PVC | Purpose | Reclaim policy of the bound PV |
 |---|---|---|

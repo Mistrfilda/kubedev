@@ -13,6 +13,8 @@ spec:
             labels:
                 app: mariadb
         spec:
+            nodeSelector:
+                kubedev.io/primary: "true"
             terminationGracePeriodSeconds: 120
             containers:
                 - image: localhost:32000/my-mariadb:11.4.13

@@ -42,6 +42,9 @@ For a specific installation, check the ingress host and registry against the
 
 ## Storage
 
+- Check [primary placement](../../../docs/ansible.md#workload-placement) and
+  `tools/test-placement.py`. Use the default first-consumer class for new local
+  claims. Keep bound PVCs and the RabbitMQ claim template intact.
 - Trace each mount through its volume name and claim to the PVC in the pod's namespace.
   RabbitMQ creates a claim from its StatefulSet template. PHP and Morris share the log
   claim, while Nginx uses a different one. Preserve the existing spelling of `puppeter`.

@@ -11,6 +11,8 @@ spec:
             backoffLimit: 0
             template:
                 spec:
+                    nodeSelector:
+                        kubedev.io/tracker-nfs: "true"
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.419
@@ -47,6 +49,8 @@ spec:
             backoffLimit: 0
             template:
                 spec:
+                    nodeSelector:
+                        kubedev.io/tracker-nfs: "true"
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.419
@@ -83,6 +87,8 @@ spec:
             backoffLimit: 0
             template:
                 spec:
+                    nodeSelector:
+                        kubedev.io/tracker-nfs: "true"
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.419
@@ -119,6 +125,8 @@ spec:
             backoffLimit: 0
             template:
                 spec:
+                    nodeSelector:
+                        kubedev.io/tracker-nfs: "true"
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.419
@@ -155,6 +163,8 @@ spec:
             backoffLimit: 0
             template:
                 spec:
+                    nodeSelector:
+                        kubedev.io/tracker-nfs: "true"
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.419
@@ -191,6 +201,8 @@ spec:
             backoffLimit: 0
             template:
                 spec:
+                    nodeSelector:
+                        kubedev.io/tracker-nfs: "true"
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.419
@@ -227,6 +239,8 @@ spec:
             backoffLimit: 0
             template:
                 spec:
+                    nodeSelector:
+                        kubedev.io/tracker-nfs: "true"
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.419
@@ -264,6 +278,8 @@ spec:
             backoffLimit: 0
             template:
                 spec:
+                    nodeSelector:
+                        kubedev.io/tracker-nfs: "true"
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.419
@@ -300,6 +316,8 @@ spec:
             backoffLimit: 0
             template:
                 spec:
+                    nodeSelector:
+                        kubedev.io/tracker-nfs: "true"
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.419
@@ -335,6 +353,8 @@ spec:
             backoffLimit: 0
             template:
                 spec:
+                    nodeSelector:
+                        kubedev.io/tracker-nfs: "true"
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.419
@@ -371,6 +391,8 @@ spec:
             backoffLimit: 0
             template:
                 spec:
+                    nodeSelector:
+                        kubedev.io/tracker-nfs: "true"
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.419
@@ -407,6 +429,8 @@ spec:
             backoffLimit: 0
             template:
                 spec:
+                    nodeSelector:
+                        kubedev.io/tracker-nfs: "true"
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.419
@@ -443,6 +467,8 @@ spec:
             backoffLimit: 0
             template:
                 spec:
+                    nodeSelector:
+                        kubedev.io/tracker-nfs: "true"
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.419
@@ -485,6 +511,8 @@ spec:
             backoffLimit: 0
             template:
                 spec:
+                    nodeSelector:
+                        kubedev.io/tracker-nfs: "true"
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.419
@@ -523,6 +551,8 @@ spec:
             backoffLimit: 0
             template:
                 spec:
+                    nodeSelector:
+                        kubedev.io/tracker-nfs: "true"
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.419

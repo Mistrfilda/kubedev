@@ -56,7 +56,7 @@ class AnsibleTests(unittest.TestCase):
     def test_public_example(self):
         self.check_playbook(EXAMPLE)
         for playbook in ("audit.yml", "bootstrap.yml", "apt.yml", "microk8s.yml", "primary.yml", "maintenance.yml",
-                         "site.yml", "nfs.yml"):
+                         "site.yml", "nfs.yml", "placement.yml"):
             with self.subTest(playbook=playbook):
                 self.check_playbook(EXAMPLE, playbook, "--syntax-check")
 
@@ -78,6 +78,9 @@ class AnsibleTests(unittest.TestCase):
         self.check_playbook(EXAMPLE, "primary.yml", reason="Preview with --check")
         self.check_playbook(EXAMPLE, "primary.yml", "-e", "pi_enable_addons=pi_b", reason="Preview with --check")
         self.check_playbook(EXAMPLE, "primary.yml", "--check", reason="Use the private inventory")
+        self.check_playbook(EXAMPLE, "placement.yml", reason="Preview with --check")
+        self.check_playbook(EXAMPLE, "placement.yml", "-e", "pi_prepare_placement=pi_b", reason="Preview with --check")
+        self.check_playbook(EXAMPLE, "placement.yml", "--check", reason="Use the private inventory")
         for flags in ("", "pi_prepare_maintenance=pi_b", "pi_enable_jobs=pi_a pi_enable_retention=pi_a"):
             self.check_playbook(EXAMPLE, "maintenance.yml", *(["-e", flags] if flags else []),
                                 reason="Preview with --check")

@@ -17,6 +17,8 @@ deployment manifest before publishing.
 
 ### 1. Create the volumes from the `volumes` directory
 
+Verify [primary placement](ansible.md#workload-placement) before starting pods.
+PHP, Nginx, Morris and all job templates require `kubedev.io/tracker-nfs=true`.
 Prepare the [NFS server and CSI driver](nfs.md) and the [read-only OAuth
 export](nfs.md#prepare-the-oauth-export) first. On an existing installation,
 check the [migration record](pvc-migration.md) before touching any volume.

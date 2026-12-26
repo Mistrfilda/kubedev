@@ -38,6 +38,9 @@ ansible-playbook -i "$inventory" ansible/microk8s.yml --check
 # On a Ready primary, list missing add-ons and verify the active ones
 ansible-playbook -i "$inventory" ansible/primary.yml --check
 
+# After registry setup, preview primary labels, hostpath checks and registry placement
+ansible-playbook -i "$inventory" ansible/placement.yml --check
+
 # Preview the checkout and private downloader and check the three host cron jobs
 ansible-playbook -i "$inventory" ansible/maintenance.yml --check
 
@@ -45,7 +48,9 @@ ansible-playbook -i "$inventory" ansible/maintenance.yml --check
 ansible-playbook -i "$inventory" ansible/nfs.yml --check
 ```
 
-Run the standalone audit once the checkout and MicroK8s are in place. Keep the
+Run the standalone audit once the checkout and MicroK8s are in place. Apply
+[workload placement](../docs/ansible.md#workload-placement) separately before the
+first application deployment. The first registry selector change restarts it. Keep the
 [private downloader](../docs/ansible.md#prepare-host-maintenance) outside Git and link
 it into `ansible/private-scripts/`. A missing local copy leaves the remote file alone.
 The [NFS play](../docs/nfs.md) targets the single-node cluster. Base installation,

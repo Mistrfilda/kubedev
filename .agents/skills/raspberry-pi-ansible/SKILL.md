@@ -24,6 +24,9 @@ inventory outside the checkout. The Tracker version updater can rewrite ignored 
 - **OS packages.** Use [apt.yml](../../../docs/ansible.md#update-debian-packages)
   separately. A preview uses existing indexes. A refresh writes indexes, and an
   upgrade may restart services. Keep Snap refreshes and MicroK8s upgrades separate.
+- **Placement.** After registry setup, preview [placement.yml](../../../ansible/placement.yml)
+  separately. Use `pi_prepare_placement` with the primary alias to apply. The
+  [first registry patch](../../../docs/ansible.md#workload-placement) restarts the registry.
 - **Storage.** The [NFS play](../../../docs/nfs.md) has separate opt-ins for
   setup, a one-off test and the read-only OAuth export. Preview the selected
   operation first. Preserve the active Tracker volumes and the

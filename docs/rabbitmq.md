@@ -23,7 +23,9 @@ docker push "${REGISTRY:?Set REGISTRY}/my-rabbitmq-image:1.0"
 
 ## Deploy RabbitMQ
 
-Run the deployment script from the repository root on the Pi.
+Run the deployment script from the repository root on the [primary](ansible.md#workload-placement).
+The StatefulSet keeps its existing claim template. Fresh claims use the default
+`microk8s-hostpath` class and wait for the first pod on the primary.
 
 ```shell
 sh scripts/deploy-rabbitmq.sh

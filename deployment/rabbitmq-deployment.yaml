@@ -16,6 +16,8 @@ spec:
             labels:
                 app: rabbitmq
         spec:
+            nodeSelector:
+                kubedev.io/primary: "true"
             containers:
                 - name: rabbitmq
                   image: localhost:32000/my-rabbitmq-image:1.1

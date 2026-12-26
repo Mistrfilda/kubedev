@@ -12,6 +12,8 @@ spec:
             labels:
                 app: my-pt-nginx-app
         spec:
+            nodeSelector:
+                kubedev.io/tracker-nfs: "true"
             containers:
                 - name: nginx-container
                   image: 192.168.1.245:32000/my-portfolio-tracker-nginx:1.407

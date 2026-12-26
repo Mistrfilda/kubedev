@@ -3,6 +3,7 @@
 set -euo pipefail
 
 KUBEDEV_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+python3 -B "$KUBEDEV_ROOT/scripts/check-placement.py" tracker
 TIMESTAMP="$(date +%Y%m%d%H%M%S)"
 
 wait_for_job() {

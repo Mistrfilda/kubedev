@@ -50,6 +50,8 @@ scripts before relying on dated observations or installation examples.
   Preserve the released OAuth hostpath PV and its claim reference. The old Tracker PVCs
   have been removed. Use the current NFS manifests even for application rollbacks.
   Treat any further migration as a separate operation with stopped writers and verified copies.
+- Verify [placement](docs/ansible.md#workload-placement) before a rollout. Keep
+  `kubedev.io/primary` unique and the Tracker NFS label off unverified workers.
 
 ## Local checks
 
@@ -59,6 +61,7 @@ Run the checks for the affected area from the repository root.
 |---|---|
 | Markdown or skills | Verify relative links, referenced paths and skill frontmatter. Check examples against the scripts. |
 | Kubernetes YAML | Parse every document, including multi-document CronJob files. With Mike Farah's yq v4, use `yq eval '.kind, .metadata.name' FILE`. Check the object relationships in the manifest skill. |
+| Scheduling, local storage or deployment guards | `python3 -B tools/test-placement.py` |
 | Shell | Run `bash -n FILE` for each changed script, then the relevant tests below. |
 | Ansible | `python3 -B tools/test-ansible.py` (offline with `ansible-playbook`) |
 | NFS | Also run `python3 -B tools/test-nfs.py` with Mike Farah's yq v4. |

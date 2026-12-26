@@ -9,6 +9,4 @@ spec:
     resources:
         requests:
             storage: 8Gi
-    selector:
-        matchLabels:
-            type: uptimekuma
+    storageClassName: microk8s-hostpath

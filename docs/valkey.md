@@ -53,7 +53,8 @@ Run from the checkout on the MicroK8s host:
 bash scripts/deploy-valkey.sh
 ```
 
-The script resolves manifest paths relative to itself, applies only the Valkey resources, waits for readiness,
+The script checks [primary placement](ansible.md#workload-placement), resolves
+manifest paths relative to itself, applies only the Valkey resources, waits for readiness,
 and checks `PING`. It does not restart the PHP application or modify any other workloads.
 
 Verify the rollout and inspect memory usage:

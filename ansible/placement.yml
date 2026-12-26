@@ -1,0 +1,70 @@
+---
+- name: Validate the inventory before connecting
+  ansible.builtin.import_playbook: validate.yml
+
+- name: Pin the local registry and label the primary before deploying application manifests
+  hosts: primary
+  gather_facts: false
+  become: false
+  vars:
+    microk8s: /snap/bin/microk8s
+    kubectl: ["{{ microk8s }}", kubectl, "--context={{ k8s_context }}", --request-timeout=15s]
+  pre_tasks:
+    - name: Require a preview or an explicit primary alias
+      ansible.builtin.assert:
+        that:
+          - pi_prepare_placement == inventory_hostname if pi_prepare_placement is defined else ansible_check_mode
+        quiet: true
+        fail_msg: Preview with --check and set pi_prepare_placement to the primary alias to apply.
+
+    - name: Confirm the host identity
+      ansible.builtin.import_tasks: tasks/identity.yml
+
+    - name: Verify the context, namespace, Ready condition and node IP
+      ansible.builtin.import_tasks: tasks/cluster_identity.yml
+
+  tasks:
+    - name: Check placement and hostpath ownership before making changes
+      ansible.builtin.import_tasks: tasks/placement_check.yml
+
+    - name: Mark only the verified primary for local services and Tracker NFS
+      ansible.builtin.command:
+        argv: >-
+          {{ kubectl + ['label', 'node', k8s_node_name, 'kubedev.io/primary=true', 'kubedev.io/tracker-nfs=true']
+             + (['--dry-run=server'] if ansible_check_mode else []) }}
+      when: "'label-primary' in pi_placement.stdout_lines"
+      changed_when: true
+      check_mode: false
+      no_log: true
+
+    - name: Pin the MicroK8s registry without reapplying add-on resources
+      vars:
+        patch:
+          spec:
+            template:
+              spec:
+                nodeSelector:
+                  kubedev.io/primary: "true"
+      ansible.builtin.command:
+        argv: >-
+          {{ kubectl + ['-n', 'container-registry', 'patch', 'deployment/registry', '--type=merge', '-p', patch | to_json]
+             + (['--dry-run=server'] if ansible_check_mode else []) }}
+      when: "'pin-registry' in pi_placement.stdout_lines"
+      changed_when: true
+      check_mode: false
+
+    - name: Wait for the registry before other deployments
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['-n', 'container-registry', 'rollout', 'status', 'deployment/registry', '--timeout=120s'] }}"
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Verify the labels, registry and local bindings after applying
+      ansible.builtin.include_tasks: tasks/placement_check.yml
+      when: not ansible_check_mode
+
+    - name: Require completed placement after applying
+      ansible.builtin.assert:
+        that: pi_placement.stdout_lines == []
+        quiet: true
+      when: not ansible_check_mode

@@ -3,6 +3,7 @@
 set -euo pipefail
 
 KUBEDEV_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+python3 -B "$KUBEDEV_ROOT/scripts/check-placement.py" valkey
 
 microk8s kubectl apply -f "$KUBEDEV_ROOT/namespace/valkey-namespace.yaml"
 microk8s kubectl apply -f "$KUBEDEV_ROOT/networkpolicies/valkey-network-policy.yaml"

@@ -1,0 +1,12 @@
+---
+# Send the same read-only code used by the deploy scripts, even before the Pi checkout is updated.
+- name: Validate primary labels, registry and local volume bindings
+  vars:
+    validator: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../scripts/hostpath.py') }}"
+    check_script: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../scripts/check-placement.py') }}"
+  ansible.builtin.command:
+    argv: ["{{ ansible_python_interpreter }}", -IB, "-", prepare, --context, "{{ k8s_context }}", --microk8s, "{{ microk8s }}"]
+    stdin: "{{ check_script | replace('from hostpath import validate_hostpath', validator) }}"
+  register: pi_placement
+  changed_when: false
+  check_mode: false

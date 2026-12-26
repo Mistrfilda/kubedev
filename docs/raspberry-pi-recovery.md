@@ -41,7 +41,8 @@ and scripts in this repository cover only part of the process.
    user permissions, node status and required add-ons. Verify DNS, storage, registry
    access from both the Mac and the node, and routing through Traefik. Supply any
    missing images.
-5. **Restore data before enabling writes.** Prepare the namespaces, services and storage.
+5. **Restore data before enabling writes.** Apply [primary placement](ansible.md#workload-placement)
+   once the registry is ready. Prepare the namespaces, services and storage.
    Verify the new PVC bindings and follow each service's restore procedure. To preserve
    the original OAuth identity, restore the keys to the correct PVC and verify permissions
    without printing the keys.
