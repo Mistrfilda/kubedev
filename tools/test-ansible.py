@@ -56,7 +56,8 @@ class AnsibleTests(unittest.TestCase):
     def test_public_example(self):
         self.check_playbook(EXAMPLE)
         for playbook in ("audit.yml", "bootstrap.yml", "apt.yml", "microk8s.yml", "primary.yml", "maintenance.yml",
-                         "site.yml", "nfs.yml", "placement.yml"):
+                         "site.yml", "nfs.yml", "placement.yml", "ingress.yml", "ingress-migrate.yml",
+                         "ingress-wifi.yml"):
             with self.subTest(playbook=playbook):
                 self.check_playbook(EXAMPLE, playbook, "--syntax-check")
 
@@ -107,6 +108,111 @@ class AnsibleTests(unittest.TestCase):
         for flags in (["--check"], ["-e", "pi_prepare_nfs=pi_a"], ["-e", "pi_test_nfs=pi_a"],
                       ["-e", "pi_prepare_oauth_nfs=pi_a"]):
             self.check_playbook(EXAMPLE, "nfs.yml", *flags, reason="Use the private inventory")
+
+    def test_ingress_guards(self):
+        candidate = "pi_ingress_candidate=10.10.1.51"
+        hostname = "pi_tracker_hostname=tracker.example.invalid"
+        valid = f"{candidate} {hostname}"
+        for flags, settings in (
+            ([], valid),
+            ([], f"{valid} pi_prepare_ingress=pi_b"),
+            (["--check"], hostname),
+            (["--check"], candidate),
+            (["--check"], f"{valid} pi_ingress_state=replace"),
+            (["--check"], f"{valid} ansible_host=10.10.1.51"),
+            (["--check"], f"{hostname} pi_ingress_candidate=10.10.1.50"),
+            (["--check"], f"{hostname} pi_ingress_candidate=10.10.1.256"),
+            (["--check"], f"{hostname} pi_ingress_candidate=192.0.2.51"),
+            (["--check"], f"{candidate} pi_tracker_hostname=http://tracker.example.invalid"),
+        ):
+            with self.subTest(flags=flags, settings=settings):
+                self.check_playbook(EXAMPLE, "ingress.yml", *flags, "-e", f"pi_metallb_ip=10.10.1.50 {settings}",
+                                    reason="Check the ingress candidate")
+        for flags in (["--check"], ["-e", "pi_prepare_ingress=pi_a"],
+                      ["-e", "pi_prepare_ingress=pi_a pi_ingress_state=absent"]):
+            with self.subTest(flags=flags):
+                self.check_playbook(EXAMPLE, "ingress.yml", *flags, "-e", f"pi_metallb_ip=10.10.1.50 {valid}",
+                                    reason="Use the private inventory")
+
+    def test_ingress_migration_guards(self):
+        playbook = "ingress-migrate.yml"
+        candidate = "pi_ingress_candidate=10.10.1.51"
+        hostname = "pi_tracker_hostname=tracker.example.invalid"
+        valid = f"{candidate} {hostname}"
+        apply = "pi_migrate_ingress=pi_a"
+        for flags, settings in (
+            ([], valid),
+            ([], f"{valid} pi_migrate_ingress=pi_b"),
+            ([], f"{valid} {apply} pi_prepare_ingress=pi_a"),
+            ([], f"{valid} {apply} pi_ingress_state=absent"),
+            (["--check"], f"{valid} pi_ingress_state=present"),
+            (["--check"], hostname),
+            (["--check"], candidate),
+            (["--check"], f"{valid} ansible_host=10.10.1.51"),
+            (["--check"], f"{hostname} pi_ingress_candidate=192.0.2.51"),
+            (["--check"], f"{candidate} pi_tracker_hostname=http://tracker.example.invalid"),
+        ):
+            with self.subTest(flags=flags, settings=settings):
+                self.check_playbook(EXAMPLE, playbook, *flags, "-e", f"pi_metallb_ip=10.10.1.50 {settings}",
+                                    reason="Check the ingress candidate")
+        # A repeat run after inventory synchronization must also reach the identity check.
+        for current in ("10.10.1.50", "10.10.1.51"):
+            for flags in (["--check"], ["-e", apply]):
+                with self.subTest(current=current, flags=flags):
+                    self.check_playbook(EXAMPLE, playbook, *flags, "-e", f"pi_metallb_ip={current} {valid}",
+                                        reason="Use the private inventory")
+
+    def test_ingress_wifi_guards(self):
+        playbook = "ingress-wifi.yml"
+        interface = "pi_metallb_wifi_interface=wlan8"
+        apply = "pi_prepare_wifi=pi_a"
+        refusal = "Select the primary and its Wi-Fi interface before enabling promiscuous mode."
+        for flags, settings in (
+            ([], interface),
+            ([], apply),
+            ([], f"{interface} pi_prepare_wifi=pi_b"),
+            (["--check"], f"{interface} pi_prepare_wifi=pi_b"),
+            (["--check"], "pi_metallb_wifi_interface=eth0"),
+            (["--check"], "pi_metallb_wifi_interface=wl"),
+            (["--check"], "pi_metallb_wifi_interface=wl/invalid"),
+            (["--check"], "pi_metallb_wifi_interface=wl12345678901234"),
+        ):
+            with self.subTest(flags=flags, settings=settings):
+                self.check_playbook(EXAMPLE, playbook, *flags, "-e", settings, reason=refusal)
+        for flags in (["--check"], ["--check", "-e", apply], ["-e", apply]):
+            with self.subTest(flags=flags):
+                self.check_playbook(EXAMPLE, playbook, *flags, "-e", interface, reason="Use the private inventory")
+
+    def test_ingress_wifi_dispatcher(self):
+        template = ANSIBLE / "roles/primary/templates/90-kubedev-metallb.j2"
+        primary = "10.10.1.5"
+        dispatcher = self.directory / "dispatcher"
+        dispatcher.write_text(template.read_text()
+                              .replace("{{ pi_metallb_wifi_interface }}", "wlan8")
+                              .replace("{{ wifi_primary_ipv4 }}", primary)
+                              .replace("/usr/sbin/ip", "./ip"))
+        fake_ip = self.directory / "ip"
+        fake_ip.write_text("""#!/bin/sh
+case "$*" in
+    '-o -4 address show dev wlan8') echo "8: wlan8 inet $TEST_ADDRESS/24 scope global wlan8" ;;
+    *) echo "$*" >> calls ;;
+esac
+""")
+        fake_ip.chmod(0o700)
+        calls = self.directory / "calls"
+        for device, event, address, enable in (
+            ("wlan8", "up", primary, True),
+            ("wlan8", "dhcp4-change", primary, True),
+            ("wlan8", "down", primary, False),
+            ("wlan9", "up", primary, False),
+            ("wlan8", "up", primary + "1", False),
+            ("wlan8", "dhcp4-change", "10.10.1.6", False),
+        ):
+            with self.subTest(device=device, event=event, address=address):
+                calls.write_text("")
+                subprocess.run(["/bin/sh", dispatcher, device, event], cwd=self.directory, check=True,
+                               env={"PATH": str(self.directory), "TEST_ADDRESS": address})
+                self.assertEqual(calls.read_text().splitlines(), ["link set dev wlan8 promisc on"] if enable else [])
 
     def test_site_guards(self):
         for flags in ("", "pi_prepare_primary=pi_b", "pi_prepare_primary=pi_a pi_install_packages=pi_a",

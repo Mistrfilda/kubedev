@@ -33,7 +33,11 @@ git rev-parse --short HEAD
 
 ## Routing and services
 
-MetalLB assigns its pool's single address to Traefik.
+MetalLB assigns its pool's single dedicated address to Traefik. Only the
+primary announces it. The standalone DNS record for Tracker points to this
+address. During the [DNS transition](ingress.md#dns-handover-and-rollback)
+the same Service also accepts requests on the original node address. SSH,
+the registry and existing NodePort clients continue using the node address.
 The [Ingress](../ingress/my-portfolio-tracker-nginx-ingress.yaml) routes requests
 for the Tracker hostname to Nginx through `nginx-service:80`.
 Nginx forwards PHP requests to `php-service:9000`. The `my-portfolio-tracker`

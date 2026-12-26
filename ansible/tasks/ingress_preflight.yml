@@ -1,0 +1,81 @@
+---
+- name: Require a separate private address and the existing Tracker hostname
+  vars:
+    octet: '(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
+    label: '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
+    ipv4: '^({{ octet }}\.){3}{{ octet }}$'
+    private_net: '^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)'
+    hostname: '^({{ label }}\.)+[a-z]{2,63}$'
+  ansible.builtin.assert:
+    that:
+      - pi_ingress_candidate is defined and pi_ingress_candidate is string
+      - pi_ingress_candidate is match(ipv4)
+      - pi_ingress_candidate is match(private_net)
+      - pi_metallb_ip is defined and pi_metallb_ip is match(ipv4)
+      - pi_ingress_candidate not in (groups.pi_cluster | map('extract', hostvars, 'ansible_host') | list)
+      - pi_tracker_hostname is defined and pi_tracker_hostname is string
+      - pi_tracker_hostname | length <= 253
+      - pi_tracker_hostname is match(hostname)
+    fail_msg: Check the ingress candidate and Tracker hostname.
+    quiet: true
+
+- name: Confirm the host identity
+  ansible.builtin.import_tasks: tasks/identity.yml
+
+- name: Verify the context, namespace, Ready condition and node IP
+  ansible.builtin.import_tasks: tasks/cluster_identity.yml
+
+- name: Check the original route, MetalLB ownership and LAN before planning any writes
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter }}"
+      - -IB
+      - "-"
+      - "{{ k8s_context }}"
+      - "{{ k8s_node_name }}"
+      - "{{ pi_metallb_ip }}"
+      - "{{ pi_ingress_candidate }}"
+      - "{{ pi_tracker_hostname }}"
+      - "{{ ingress_operation }}"
+    stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/files/ingress.py') }}"
+  changed_when: false
+  check_mode: false
+  no_log: true
+  failed_when: false
+  register: ingress_plan
+
+- name: Stop if the network or cluster does not match the plan
+  ansible.builtin.assert:
+    that: ingress_plan.rc == 0
+    fail_msg: >-
+      {{ ingress_plan.stderr if ingress_plan.stderr is match('^Ingress check failed: [A-Za-z0-9 .-]+$')
+         else 'Could not verify the ingress prerequisites.' }}
+    quiet: true
+
+- name: Confirm the controller still resolves Tracker exclusively to the original IPv4 address
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - -IBc
+      - >-
+        import socket, sys;
+        sys.exit({row[4][0] for row in socket.getaddrinfo(sys.argv[1], 80, socket.AF_INET)} != {sys.argv[2]})
+      - "{{ pi_tracker_hostname }}"
+      - "{{ ingress_node_ip }}"
+  delegate_to: localhost
+  check_mode: false
+  changed_when: false
+  no_log: true
+
+- name: Check the original Tracker route from the controller before any change
+  ansible.builtin.uri:
+    url: "http://{{ ingress_node_ip }}/robots.txt"
+    headers:
+      Host: "{{ pi_tracker_hostname }}"
+    use_netrc: false
+    use_proxy: false
+    follow_redirects: none
+    timeout: 6
+  delegate_to: localhost
+  check_mode: false
+  no_log: true

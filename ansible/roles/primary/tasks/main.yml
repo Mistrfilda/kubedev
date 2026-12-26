@@ -1,4 +1,8 @@
 ---
+- name: Validate the optional MetalLB Wi-Fi setting
+  ansible.builtin.import_tasks: wifi_settings.yml
+  when: pi_metallb_wifi_interface is defined
+
 - name: Collect existing resources before deciding what can be enabled
   ansible.builtin.import_tasks: inspect.yml
 
@@ -9,3 +13,7 @@
 
 - name: Verify the enabled infrastructure
   ansible.builtin.import_tasks: verify.yml
+
+- name: Restore Wi-Fi announcements on the selected primary
+  ansible.builtin.include_tasks: wifi.yml
+  when: pi_metallb_wifi_interface is defined

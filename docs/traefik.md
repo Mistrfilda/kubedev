@@ -3,6 +3,9 @@
 This guide records the migration to Traefik and MetalLB. See the [cluster overview](cluster.md)
 for the current routing configuration.
 
+The shared node address below is historical. Before adding a worker, use the
+[parallel ingress test](ingress.md) to verify a dedicated address on the LAN.
+
 Set `PI_IP` to the node's IPv4 address without a prefix length and `TRACKER_HOST`
 to the Tracker Ingress hostname in the shell you use for these commands.
 The [local settings](cluster.local.example.md) are a reference and are not loaded automatically.

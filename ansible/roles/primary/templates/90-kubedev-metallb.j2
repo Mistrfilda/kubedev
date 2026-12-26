@@ -1,0 +1,11 @@
+#!/bin/sh
+# Managed by kubedev for MetalLB on Wi-Fi
+set -eu
+
+case "$1:$2" in
+    {{ pi_metallb_wifi_interface }}:up|{{ pi_metallb_wifi_interface }}:dhcp4-change) ;;
+    *) exit 0 ;;
+esac
+
+/usr/sbin/ip -o -4 address show dev "$1" | /usr/bin/grep -Fq ' inet {{ wifi_primary_ipv4 }}/' || exit 0
+exec /usr/sbin/ip link set dev "$1" promisc on

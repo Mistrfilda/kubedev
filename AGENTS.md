@@ -64,6 +64,7 @@ Run the checks for the affected area from the repository root.
 | Scheduling, local storage or deployment guards | `python3 -B tools/test-placement.py` |
 | Shell | Run `bash -n FILE` for each changed script, then the relevant tests below. |
 | Ansible | `python3 -B tools/test-ansible.py` (offline with `ansible-playbook`) |
+| Traefik address and Wi-Fi | Also run `python3 -B tools/test-ingress.py`. Preserve the original Service during the [trial](docs/ingress.md). Treat the Service migration and DNS cutover as separate operations. |
 | NFS | Also run `python3 -B tools/test-nfs.py` with Mike Farah's yq v4. |
 | MariaDB build, deploy or upgrade | `python3 -B tools/test-mariadb-upgrade.py` |
 | Registry cleanup | `python3 -B tools/test-registry-gc.py` |

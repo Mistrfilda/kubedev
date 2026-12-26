@@ -1,0 +1,92 @@
+---
+- name: Manage MetalLB announcements on the primary Wi-Fi interface
+  vars:
+    wifi_primary_ipv4: "{{ node.stdout.split('/')[1] }}"
+    wifi_dispatcher: /etc/NetworkManager/dispatcher.d/90-kubedev-metallb
+    wifi_read: [/usr/sbin/ip, -j, '-4', address, show, dev, "{{ pi_metallb_wifi_interface }}"]
+  block:
+    - name: Check that NetworkManager sees a Wi-Fi device
+      ansible.builtin.command:
+        argv: [/usr/bin/nmcli, -g, GENERAL.TYPE, device, show, "{{ pi_metallb_wifi_interface }}"]
+      register: wifi_type
+      failed_when: wifi_type.rc != 0 or wifi_type.stdout != 'wifi'
+      changed_when: false
+      check_mode: false
+
+    - name: Read current IPv4 addresses and link flags
+      ansible.builtin.command:
+        argv: "{{ wifi_read }}"
+      register: wifi_link
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Require an active interface with the primary node address
+      vars:
+        link: "{{ wifi_link.stdout | from_json | first }}"
+      ansible.builtin.assert:
+        that:
+          - wifi_primary_ipv4 is match('^[0-9.]+$')
+          - link.operstate == 'UP'
+          - wifi_primary_ipv4 in (link.addr_info | map(attribute='local') | list)
+        quiet: true
+        fail_msg: Check the Wi-Fi interface and the primary InternalIP.
+
+    - name: Inspect the dispatcher path without following links
+      ansible.builtin.stat:
+        path: "{{ wifi_dispatcher }}"
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
+      register: wifi_hook
+
+    - name: Reject links and untrusted files
+      ansible.builtin.assert:
+        that:
+          - wifi_hook.stat.isreg and wifi_hook.stat.uid == 0
+          - not wifi_hook.stat.wgrp and not wifi_hook.stat.woth
+        quiet: true
+      when: wifi_hook.stat.exists
+
+    - name: Preserve unrelated dispatcher scripts
+      ansible.builtin.command:
+        argv: [/usr/bin/grep, -Fqx, '# Managed by kubedev for MetalLB on Wi-Fi', "{{ wifi_dispatcher }}"]
+      when: wifi_hook.stat.exists
+      changed_when: false
+      check_mode: false
+
+    - name: Install the dispatcher for Wi-Fi reconnects
+      become: true
+      ansible.builtin.template:
+        src: 90-kubedev-metallb.j2
+        dest: "{{ wifi_dispatcher }}"
+        owner: root
+        group: root
+        mode: '0755'
+        validate: /bin/sh -n %s
+      diff: false
+
+    - name: Enable promiscuous mode without reconnecting
+      when: "'PROMISC' not in (wifi_link.stdout | from_json | first).flags"
+      block:
+        - name: Preview the live flag change
+          ansible.builtin.debug:
+            msg: The dispatcher would enable promiscuous mode now.
+          changed_when: true
+          when: ansible_check_mode
+
+        - name: Run the dispatcher once on the current connection
+          become: true
+          ansible.builtin.command:
+            argv: ["{{ wifi_dispatcher }}", "{{ pi_metallb_wifi_interface }}", up]
+          when: not ansible_check_mode
+          changed_when: true
+
+        - name: Confirm the live Wi-Fi flag
+          ansible.builtin.command:
+            argv: "{{ wifi_read }}"
+          register: wifi_after
+          failed_when: wifi_after.rc != 0 or 'PROMISC' not in (wifi_after.stdout | from_json | first).flags
+          changed_when: false
+          when: not ansible_check_mode
+          no_log: true

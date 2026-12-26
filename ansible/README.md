@@ -57,6 +57,14 @@ The [NFS play](../docs/nfs.md) targets the single-node cluster. Base installatio
 the one-off read/write test and the [read-only OAuth export](../docs/nfs.md#prepare-the-oauth-export)
 have separate opt-ins. The play never copies OAuth keys.
 
+Use the [parallel Traefik test](../docs/ingress.md) to check a second LAN address
+without changing DNS. Keep a successful trial running for the
+[Service migration](../docs/ingress.md#migrate-the-existing-service). Pause
+`site.yml` and `primary.yml` until one pool matches the private inventory again.
+If the MetalLB address becomes unreachable over Wi-Fi, see the
+[optional Wi-Fi workaround](../docs/ingress.md#optional-wi-fi-workaround)
+and its rollback instructions.
+
 ## Debian package updates
 
 Run [APT maintenance](../docs/ansible.md#update-debian-packages) separately from `site.yml`.

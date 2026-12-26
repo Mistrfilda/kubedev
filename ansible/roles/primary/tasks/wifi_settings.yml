@@ -1,0 +1,8 @@
+---
+- name: Require a Linux wireless interface name
+  ansible.builtin.assert:
+    that:
+      - pi_metallb_wifi_interface is defined and pi_metallb_wifi_interface is string
+      - pi_metallb_wifi_interface is match('^wl[a-zA-Z0-9_-]{1,13}\Z')
+    fail_msg: Select the primary and its Wi-Fi interface before enabling promiscuous mode.
+    quiet: true

@@ -1,0 +1,16 @@
+---
+# An included task stops on failure, so a failed Service removal cannot delete its pool.
+- name: "Preview {{ operation }} for the temporary {{ ingress_kind }}"
+  ansible.builtin.command:
+    argv: "{{ resource_command + ['--dry-run=server'] }}"
+    stdin: "{{ resource | to_json }}"
+  changed_when: ansible_check_mode
+  check_mode: false
+  no_log: true
+
+- name: "Run {{ operation }} for the temporary {{ ingress_kind }}"
+  ansible.builtin.command:
+    argv: "{{ resource_command + (['--wait=true', '--timeout=60s'] if operation == 'delete' else []) }}"
+    stdin: "{{ resource | to_json }}"
+  when: not ansible_check_mode and pi_prepare_ingress | default('') == inventory_hostname
+  no_log: true

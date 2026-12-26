@@ -1,0 +1,33 @@
+---
+- name: Validate the inventory before connecting
+  ansible.builtin.import_playbook: validate.yml
+
+- name: Prepare the primary Wi-Fi interface for MetalLB announcements
+  hosts: primary
+  gather_facts: false
+  become: false
+  vars:
+    microk8s: /snap/bin/microk8s
+    kubectl: ["{{ microk8s }}", kubectl, "--context={{ k8s_context }}", --request-timeout=15s]
+  pre_tasks:
+    - name: Require a preview or an explicit primary alias
+      ansible.builtin.assert:
+        that:
+          - pi_prepare_wifi == inventory_hostname if pi_prepare_wifi is defined else ansible_check_mode
+        fail_msg: Select the primary and its Wi-Fi interface before enabling promiscuous mode.
+        quiet: true
+
+    - name: Check the selected interface before connecting
+      ansible.builtin.import_tasks: roles/primary/tasks/wifi_settings.yml
+
+    - name: Confirm the host identity
+      ansible.builtin.import_tasks: tasks/identity.yml
+
+    - name: Verify the context, namespace, Ready condition and node IP
+      ansible.builtin.import_tasks: tasks/cluster_identity.yml
+
+  tasks:
+    - name: Configure only the Wi-Fi workaround
+      ansible.builtin.import_role:
+        name: primary
+        tasks_from: wifi

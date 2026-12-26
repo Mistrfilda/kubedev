@@ -16,5 +16,6 @@ all:
               kubedev_repository: https://github.com/example/kubedev.git
               pi_vps_downloader: /srv/vps-backups/download-vps-backups.sh
               k8s_context: microk8s
+              # pi_metallb_wifi_interface: wlanX  # Optional MetalLB Wi-Fi workaround
         workers:
           hosts: {}

@@ -40,6 +40,9 @@ to manage applications.
 
 - [x] Verify MariaDB volume ownership on the primary and simulate upgrade and rollback with two nodes.
 - [x] Apply [workload placement](#workload-placement) on the primary. Verify the four local disks, registry and all Tracker job templates.
+- [x] [Migrate Traefik](ingress.md) to a dedicated MetalLB address. Verify both routes and enable the Wi-Fi workaround on the primary.
+- [x] [Move local DNS](ingress.md#dns-handover-and-rollback) to the dedicated address. Verify the gateway, controller and primary resolve it.
+- [ ] Confirm clients have switched, then retire the temporary Traefik alias and recheck the sensors and monitors.
 - [ ] Complete the remaining [pre-join checks](#before-admitting-the-first-worker) for networking, ingress and registry access.
 - [ ] Automate worker setup and a worker-only join. Verify that a repeat run skips the join.
 - [ ] Run the [Gotenberg test](#joining-testing-and-removing-a-worker), retire the worker and rejoin it.
@@ -444,12 +447,19 @@ The separate [core ingress add-on](https://canonical.com/microk8s/docs/addon-ing
 on this release. The play stops if core ingress is active.
 
 - **Existing cluster.** Match `pi_metallb_ip` to the existing single-address range.
-  On the current Pi that address is shared with the node. The play reports the overlap
-  and preserves the pool. Plan a separate address and DNS change before admitting workers.
+  If it overlaps the node, the play reports the overlap and preserves the pool.
+  [Test a second Traefik address](ingress.md) and keep the successful trial running
+  for the [migration](ingress.md#migrate-the-existing-service). The add-on checks
+  in `primary.yml` and `site.yml` expect one pool matching the inventory.
 - **New cluster.** Reserve a free private IPv4 address on the LAN outside DHCP and node
   addresses. Verify it on the router. Ansible checks live node addresses and competing
   LoadBalancer Services. It cannot detect every other LAN device. The
   [MetalLB pool](https://canonical.com/microk8s/docs/addon-metallb) will contain this one address.
+
+For [intermittent ARP failures on Wi-Fi](ingress.md#optional-wi-fi-workaround),
+set `pi_metallb_wifi_interface` only on the affected primary in the private
+inventory. Both `primary.yml` and `site.yml` then restore promiscuous mode and
+the NetworkManager dispatcher. Use `ingress-wifi.yml` for the standalone change.
 
 **Apply after reviewing the preview.** Replace `pi_a` with the selected primary alias.
 This can download community add-ons, allocate a registry volume, expose the HTTP registry
@@ -596,8 +606,10 @@ cause an automatic drain, reset or deletion.
    prevent the first scheduling decision.
 3. **Check the network and ingress address.** Use distinct stable node addresses and
    a dedicated, reserved MetalLB address outside DHCP and node addresses. If the current
-   pool overlaps a host address, plan the change and test DNS and ingress separately
-   before expanding. Check all [L2 advertisements](https://metallb.io/configuration/_advanced_l2_configuration/)
+   pool overlaps a host address, [test the candidate from the LAN](ingress.md)
+   and [migrate Traefik](ingress.md#migrate-the-existing-service). Move DNS and
+   retire the temporary node address on the Service before expanding.
+   Check all [L2 advertisements](https://metallb.io/configuration/_advanced_l2_configuration/)
    and which nodes can announce the service. Test LAN reachability, especially on
    [Wi-Fi](https://metallb.io/troubleshooting/). Review [NodePort exposure](https://kubernetes.io/docs/concepts/services-networking/service/#type-nodeport)
    on the new host, including database, monitoring and administrative services.

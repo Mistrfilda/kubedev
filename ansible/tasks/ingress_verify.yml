@@ -1,0 +1,31 @@
+---
+- name: Wait for the original Traefik Service to serve the new IP and retain the node alias
+  vars:
+    fields: 'jsonpath={.status.loadBalancer.ingress[*].ip}/{.spec.externalIPs[*]}'
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['-n', 'traefik', 'get', 'service/traefik', '-o', fields] }}"
+  register: ingress_result
+  until: ingress_result.rc == 0 and ingress_result.stdout == pi_ingress_candidate ~ '/' ~ ingress_node_ip
+  retries: 15
+  delay: 4
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Verify both Tracker addresses from the controller with the same hostname
+  ansible.builtin.uri:
+    url: "http://{{ item }}/robots.txt"
+    headers:
+      Host: "{{ pi_tracker_hostname }}"
+    use_netrc: false
+    use_proxy: false
+    follow_redirects: none
+    timeout: 6
+  delegate_to: localhost
+  loop: ["{{ ingress_node_ip }}", "{{ pi_ingress_candidate }}"]
+  register: probe
+  until: probe.status | default(0) == 200
+  retries: 4
+  delay: 3
+  check_mode: false
+  no_log: true

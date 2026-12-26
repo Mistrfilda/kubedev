@@ -28,9 +28,12 @@ and scripts in this repository cover only part of the process.
    from it on the new board. Use separate media for a fresh installation.
 2. **Set up access to the replacement host.** For a clean installation, follow the
    [first boot and SSH checklist](ansible.md#first-boot-and-ssh-access). Verify the host's
-   identity and the IP assignment on the router. The registry and MetalLB also use
-   this address. Disconnect the original host before assigning the address to its
-   replacement. Check local DNS.
+   identity and the IP assignment on the router. Disconnect the original host
+   before reusing its address for SSH and the registry. Reserve the separate
+   `pi_metallb_ip` for Traefik. Check the [ingress migration](ingress.md) and
+   local DNS before assuming the hostname points to the new address. A fresh
+   install does not restore the temporary Service alias. For Wi-Fi, verify the
+   [interface and dispatcher](ingress.md#optional-wi-fi-workaround).
 3. **Restore the host configuration.** Check the clock, NTP synchronization and cgroups.
    At the last check, `cgroup_enable=memory` and `cgroup_memory=1` were active.
    Preserve the disk parameters of the new installation. Set up SSH, cron, Snap, Git,
