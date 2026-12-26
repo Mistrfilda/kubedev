@@ -17,9 +17,13 @@ deployment manifest before publishing.
 
 ### 1. Create the volumes from the `volumes` directory
 
+Nginx needs the [NFS server and CSI driver](nfs.md) and a bound
+`my-pt-nginx-log-nfs` claim in `default`. Provision it before deploying Nginx.
+For an existing installation, [copy and verify the logs](pvc-migration.md#nginx-logs)
+before switching the Deployment. Keep the original `my-pt-pvc` bound.
+
 ```shell
-microk8s kubectl apply -f my-portfolio-tracker-pv.yaml
-microk8s kubectl apply -f my-portfolio-tracker-pvc.yaml
+microk8s kubectl apply -f my-portfolio-tracker-nginx-log-nfs-pvc.yaml
 microk8s kubectl apply -f my-portfolio-tracker-log-pvc.yaml
 microk8s kubectl apply -f my-portfolio-tracker-puppeter-pvc.yaml
 microk8s kubectl apply -f my-portfolio-tracker-oauth-pvc.yaml

@@ -1,0 +1,74 @@
+---
+- name: Check for a single node before deploying a cluster-wide CSI DaemonSet
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['get', 'nodes', '-o', 'name'] }}"
+  register: pi_nfs_nodes
+  failed_when: pi_nfs_nodes.rc != 0 or pi_nfs_nodes.stdout_lines != ['node/' ~ k8s_node_name]
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Check the MicroK8s kubelet directory
+  ansible.builtin.command:
+    argv: [test, -d, "{{ pi_nfs_kubelet }}"]
+  changed_when: false
+  check_mode: false
+
+- name: Find existing CSI releases in any namespace, including failed installs
+  ansible.builtin.command:
+    argv: "{{ pi_nfs_helm + ['list', '--all-namespaces', '--all', '--filter', '^csi-driver-nfs$', '-o', 'json'] }}"
+  register: pi_nfs_helm_state
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Inspect driver resources and the proposed StorageClass
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['get', item, '-n', 'kube-system', '--ignore-not-found', '-o', 'json'] }}"
+  loop:
+    - csidriver/nfs.csi.k8s.io
+    - deployment/csi-nfs-controller
+    - daemonset/csi-nfs-node
+    - storageclass/nfs-shared
+  register: pi_nfs_objects
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Identify missing components without displaying private addresses
+  ansible.builtin.set_fact:
+    pi_nfs_installed: "{{ pi_nfs_helm_state.stdout | from_json | length > 0 }}"
+    pi_nfs_class_exists: "{{ pi_nfs_objects.results[3].stdout | length > 0 }}"
+
+- name: Reject conflicting or incomplete driver installations
+  vars:
+    releases: "{{ pi_nfs_helm_state.stdout | from_json }}"
+    objects: "{{ pi_nfs_objects.results[:3] | map(attribute='stdout') | reject('equalto', '') | list }}"
+  ansible.builtin.assert:
+    that:
+      - releases | length <= 1
+      - objects | length == (3 if pi_nfs_installed else 0)
+      - not pi_nfs_installed or releases[0].namespace == 'kube-system'
+      - not pi_nfs_installed or releases[0].status == 'deployed'
+      - not pi_nfs_installed or releases[0].chart == 'csi-driver-nfs-' ~ pi_nfs_chart
+      - not pi_nfs_class_exists or pi_nfs_installed
+      - pi_test_nfs is undefined or (pi_nfs_installed and pi_nfs_class_exists)
+    fail_msg: Inspect the existing NFS driver and StorageClass. Complete preparation before running the smoke test.
+    quiet: true
+
+- name: Refuse to adopt a different or default StorageClass
+  vars:
+    current: "{{ pi_nfs_objects.results[3].stdout | from_json }}"
+    annotations: "{{ current.metadata.annotations | default({}) }}"
+  ansible.builtin.assert:
+    that:
+      - current.provisioner == pi_nfs_class.provisioner
+      - current.parameters == pi_nfs_class.parameters
+      - current.reclaimPolicy == 'Retain'
+      - current.volumeBindingMode == 'Immediate'
+      - current.mountOptions | sort == pi_nfs_class.mountOptions | sort
+      - annotations.get('storageclass.kubernetes.io/is-default-class') != 'true'
+      - annotations.get('storageclass.beta.kubernetes.io/is-default-class') != 'true'
+    fail_msg: Inspect the conflicting nfs-shared StorageClass manually. Existing classes are never replaced.
+    quiet: true
+  when: pi_nfs_class_exists

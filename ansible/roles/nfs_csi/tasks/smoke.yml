@@ -1,0 +1,42 @@
+---
+- name: Validate the isolated test manifest with kubectl
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['create', '--dry-run=client', '-f', '-', '-o', 'name'] }}"
+    stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../storage/nfs-smoke.yaml') }}"
+  register: pi_nfs_smoke
+  check_mode: false
+  changed_when: false
+
+- name: Require only the test namespace, a new PVC and two test pods
+  ansible.builtin.assert:
+    that: >-
+      pi_nfs_smoke.stdout_lines == ['namespace/kubedev-nfs-test', 'persistentvolumeclaim/nfs-smoke',
+                                     'pod/nfs-writer', 'pod/nfs-reader']
+    quiet: true
+
+- name: Run the one-off test only after a separate selection
+  when: pi_test_nfs is defined
+  block:
+    - name: Require an unused test namespace
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['get', 'namespace/kubedev-nfs-test', '--ignore-not-found', '-o', 'name'] }}"
+      register: pi_nfs_namespace
+      failed_when: pi_nfs_namespace.rc != 0 or pi_nfs_namespace.stdout != ''
+      check_mode: false
+      changed_when: false
+
+    - name: Create resources in order and stop on the first conflict
+      ansible.builtin.include_tasks: create_test_object.yml
+      loop: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../storage/nfs-smoke.yaml') | from_yaml_all | list }}"
+      loop_control:
+        loop_var: pi_nfs_resource
+        label: "{{ pi_nfs_resource.metadata.name }}"
+      when: not ansible_check_mode
+
+    - name: Wait for both the writer and the read-only reader to succeed
+      ansible.builtin.command:
+        argv: >-
+          {{ kubectl + ['wait', '-n', 'kubedev-nfs-test', '--for=jsonpath={.status.phase}=Succeeded',
+             'pod/nfs-writer', 'pod/nfs-reader', '--timeout=260s', '--request-timeout=270s'] }}
+      changed_when: false
+      when: not ansible_check_mode

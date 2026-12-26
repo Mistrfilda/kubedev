@@ -1,0 +1,47 @@
+---
+- name: Inspect cluster storage before changing the host
+  ansible.builtin.import_tasks: inspect.yml
+
+- name: Set up the dedicated export and storage class
+  when: pi_test_nfs is undefined
+  block:
+    - name: Prepare the server and local client
+      ansible.builtin.include_role:
+        name: nfs_server
+
+    - name: Install the pinned NFS CSI driver only when missing
+      ansible.builtin.include_tasks: install.yml
+      when: not pi_nfs_installed and not ansible_check_mode
+
+    - name: Preview the missing driver without downloading the chart
+      ansible.builtin.debug:
+        msg: "Would install csi-driver-nfs {{ pi_nfs_chart }} in kube-system."
+      changed_when: true
+      when: not pi_nfs_installed and ansible_check_mode
+
+- name: Check the CSI controller and the node plugin
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['-n', 'kube-system', 'rollout', 'status', item, '--timeout=90s'] }}"
+  loop: [deployment/csi-nfs-controller, daemonset/csi-nfs-node]
+  changed_when: false
+  check_mode: false
+  when: pi_nfs_installed or not ansible_check_mode
+
+- name: Validate the proposed StorageClass with kubectl without persisting it
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['create', '--dry-run=client', '-f', '-', '-o', 'name'] }}"
+    stdin: "{{ pi_nfs_class | to_json }}"
+  check_mode: false
+  no_log: true
+  when: not pi_nfs_class_exists and ansible_check_mode
+
+- name: Create only a missing non-default StorageClass
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['create', '-f', '-', '-o', 'name'] }}"
+    stdin: "{{ pi_nfs_class | to_json }}"
+  no_log: true
+  when: not pi_nfs_class_exists and pi_test_nfs is undefined and not ansible_check_mode
+
+- name: Validate or create the isolated test resources
+  ansible.builtin.include_tasks: smoke.yml
+  when: ansible_check_mode or pi_test_nfs is defined

@@ -1,0 +1,19 @@
+---
+pi_nfs_helm: ["{{ microk8s }}", helm3, "--kube-context={{ k8s_context }}"]
+pi_nfs_chart: '4.13.6'
+# Published in the upstream csi-driver-nfs charts/index.yaml.
+pi_nfs_digest: 4b471fb134bfea4fcaa3dc3342a67acd646431b746c673c978327353db5d22da
+pi_nfs_kubelet: /var/snap/microk8s/common/var/lib/kubelet
+pi_nfs_class:
+  apiVersion: storage.k8s.io/v1
+  kind: StorageClass
+  metadata:
+    name: nfs-shared
+  provisioner: nfs.csi.k8s.io
+  parameters:
+    server: "{{ ansible_host }}"
+    share: /srv/kubedev-nfs
+    mountPermissions: '0770'
+  reclaimPolicy: Retain
+  volumeBindingMode: Immediate
+  mountOptions: [nfsvers=4.1, hard, nosuid, nodev]

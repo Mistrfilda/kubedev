@@ -1,0 +1,104 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubedev-nfs-test
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  namespace: kubedev-nfs-test
+  name: nfs-smoke
+spec:
+  storageClassName: nfs-shared
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 64Mi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  namespace: kubedev-nfs-test
+  name: nfs-writer
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 240
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: writer
+      image: busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+      command: ["/bin/sh", "-ec"]
+      args:
+        - |
+          # A previous marker must fail this run instead of masking a stale volume.
+          set -C
+          echo 'kubedev-nfs-smoke-ok' > /shared/kubedev-nfs-smoke
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      resources:
+        requests: {cpu: 5m, memory: 4Mi}
+        limits: {cpu: 50m, memory: 16Mi}
+      volumeMounts:
+        - name: shared
+          mountPath: /shared
+  volumes:
+    - name: shared
+      persistentVolumeClaim:
+        claimName: nfs-smoke
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  namespace: kubedev-nfs-test
+  name: nfs-reader
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  activeDeadlineSeconds: 240
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: reader
+      image: busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+      command: ["/bin/sh", "-ec"]
+      args:
+        - |
+          for attempt in $(seq 1 60); do
+            if [ -f /shared/kubedev-nfs-smoke ] && grep -Fxq 'kubedev-nfs-smoke-ok' /shared/kubedev-nfs-smoke; then
+              echo 'Verified the NFS writer marker.'
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'Timed out waiting for the NFS writer marker.' >&2
+          exit 1
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+      resources:
+        requests: {cpu: 5m, memory: 4Mi}
+        limits: {cpu: 50m, memory: 16Mi}
+      volumeMounts:
+        - name: shared
+          mountPath: /shared
+          readOnly: true
+  volumes:
+    - name: shared
+      persistentVolumeClaim:
+        claimName: nfs-smoke
+        readOnly: true

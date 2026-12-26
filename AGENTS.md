@@ -46,6 +46,9 @@ scripts before relying on dated observations or installation examples.
 - Keep credentials, push URLs, key material, kubeconfigs, dumps and private configuration
   out of Git and reports. Some existing files contain credentials. Inspect only the fields
   needed for the task and avoid dumping full manifests, Secret payloads or unfiltered logs.
+- Keep the [NFS pilot](docs/nfs.md) isolated from existing claims. Its two test pods
+  use synthetic data. Treat [moving Tracker files](docs/pvc-migration.md) as a separate
+  operation with stopped writers and verified copies.
 
 ## Local checks
 
@@ -57,6 +60,7 @@ Run the checks for the affected area from the repository root.
 | Kubernetes YAML | Parse every document, including multi-document CronJob files. With Mike Farah's yq v4, use `yq eval '.kind, .metadata.name' FILE`. Check the object relationships in the manifest skill. |
 | Shell | Run `bash -n FILE` for each changed script, then the relevant tests below. |
 | Ansible | `python3 -B tools/test-ansible.py` (offline with `ansible-playbook`) |
+| NFS | Also run `python3 -B tools/test-nfs.py` with Mike Farah's yq v4. |
 | MariaDB build, deploy or upgrade | `python3 -B tools/test-mariadb-upgrade.py` |
 | Registry cleanup | `python3 -B tools/test-registry-gc.py` |
 | VPS backup retention | `python3 -B tools/test-vps-backup-retention.py` |

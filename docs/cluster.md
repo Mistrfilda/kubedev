@@ -55,7 +55,7 @@ that depend on it.
 
 ## Data storage
 
-At the time of the check, each of the eight PVCs was bound to its own PV in the
+At the time of the original check, each of the eight PVCs was bound to its own PV in the
 `microk8s-hostpath` storage class. The node stored the data under
 `/var/snap/microk8s/common/default-storage/` on the same NVMe drive as the OS.
 The static PVs `mariadb-pv`, `my-pt-log-pv` and `uptime-kuma-pv` defined in
@@ -67,18 +67,29 @@ The static PVs `mariadb-pv`, `my-pt-log-pv` and `uptime-kuma-pv` defined in
 | `default/mariadb-pvc` | MariaDB database | `Retain` |
 | `default/my-pt-oauth-pvc` | OAuth keys for the PHP application | `Delete` |
 | `default/my-pt-log-pvc` | PHP and job logs, also read by Morris | `Delete` |
-| `default/my-pt-pvc` | Nginx logs | `Delete` |
+| `default/my-pt-pvc` | Original Nginx logs retained for recovery, no active writer | `Delete` |
 | `default/my-pt-puppeter-pvc` | Files in `/var/puppeter/files` | `Delete` |
 | `rabbitmq-app/rabbitmq-data-rabbitmq-0` | RabbitMQ data in a PVC created from the StatefulSet template | `Delete` |
 | `uptime-kuma/uptime-kuma-pvc` | Monitoring state | `Delete` |
 | `container-registry/registry-claim` | Local images | `Delete` |
+
+On 26 December 2026 the [NFS pilot](nfs.md) added the NFS CSI driver in
+`kube-system` and a ninth PVC, `kubedev-nfs-test/nfs-smoke`, using `nfs-shared`
+with `Retain`. The two test pods ran on the primary. The eight original claims
+kept their bindings and `microk8s-hostpath` remained the default.
+
+The [Nginx migration](pvc-migration.md#nginx-logs) then added
+`default/my-pt-nginx-log-nfs` (3 GiB, `ReadWriteMany`, `Retain`). This is the
+active log volume. Its data is in the CSI volume's subdirectory on the same
+NVMe drive. Include this directory in future backups. The original hostpath
+copy contains only the logs up to the switch.
 
 Before a backup or restore, find the PV in the `VOLUME` column for the relevant PVC.
 Verify that the PV points back to the same claim name and namespace.
 
 ```bash
 /snap/bin/microk8s kubectl get pvc -A
-/snap/bin/microk8s kubectl get pv -o custom-columns=PV:.metadata.name,NS:.spec.claimRef.namespace,PVC:.spec.claimRef.name,POLICY:.spec.persistentVolumeReclaimPolicy,PATH:.spec.hostPath.path
+/snap/bin/microk8s kubectl get pv -o custom-columns=PV:.metadata.name,NS:.spec.claimRef.namespace,PVC:.spec.claimRef.name,POLICY:.spec.persistentVolumeReclaimPolicy,PATH:.spec.hostPath.path,NFS:.spec.csi.volumeAttributes.subdir
 ```
 
 With the [Delete reclaim policy](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#delete),

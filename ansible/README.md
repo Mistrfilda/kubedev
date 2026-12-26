@@ -40,11 +40,16 @@ ansible-playbook -i "$inventory" ansible/primary.yml --check
 
 # Preview the checkout and private downloader and check the three host cron jobs
 ansible-playbook -i "$inventory" ansible/maintenance.yml --check
+
+# Preview isolated NFS storage and validate the test PVC without creating it
+ansible-playbook -i "$inventory" ansible/nfs.yml --check
 ```
 
 Run the standalone audit once the checkout and MicroK8s are in place. Keep the
 [private downloader](../docs/ansible.md#prepare-host-maintenance) outside Git and link
 it into `ansible/private-scripts/`. A missing local copy leaves the remote file alone.
+The [NFS pilot](../docs/nfs.md) is a separate play for a single-node cluster.
+Installation and the one-off read/write test have separate opt-ins.
 
 ## Debian package updates
 

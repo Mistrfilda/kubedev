@@ -1,0 +1,107 @@
+---
+- name: Check the NVMe root, proposed directory and existing exports without exposing client addresses
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter }}"
+      - -IB
+      - -c
+      - "{{ lookup('ansible.builtin.file', role_path ~ '/files/inspect_server.py') }}"
+    stdin: "{{ {'config': pi_nfs_server_config, 'exports': pi_nfs_export_config} | to_json }}"
+  register: pi_nfs_inspection
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Refuse to adopt existing storage or change other NFS exports
+  ansible.builtin.assert:
+    that: pi_nfs_inspection.rc == 0
+    fail_msg: Check the root NVMe mount, server state, export directory and existing NFS configuration.
+    quiet: true
+
+- name: Install missing NFS packages without starting the server during installation
+  ansible.builtin.apt:
+    name: [nfs-common, nfs-kernel-server]
+    state: present
+    # Some apt module versions write policy-rc.d even during a simulated install.
+    policy_rc_d: "{{ omit if ansible_check_mode else 101 }}"
+    force_apt_get: true
+    fail_on_autoremove: true
+    auto_install_module_deps: false
+    update_cache: false
+  become: "{{ not ansible_check_mode }}"
+  register: pi_nfs_packages
+
+- name: Prepare the dedicated NFSv4 server
+  become: "{{ not ansible_check_mode }}"
+  block:
+    - name: Create missing drop-in directories without modifying existing directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+      loop:
+        - /etc/nfs.conf.d
+        - /etc/exports.d
+
+    - name: Configure NFSv4 only
+      ansible.builtin.copy:
+        content: "{{ pi_nfs_server_config }}"
+        dest: /etc/nfs.conf.d/kubedev.conf
+        force: false
+        mode: '0644'
+
+    - name: Stop before exporting if other configuration enables legacy protocols
+      ansible.builtin.command:
+        argv: [nfsconf, --get, nfsd, "{{ item }}"]
+      loop: [vers2, vers3, udp]
+      register: pi_nfs_legacy
+      changed_when: false
+      failed_when: pi_nfs_legacy.rc != 0 or pi_nfs_legacy.stdout | trim != 'n'
+      when: not ansible_check_mode
+
+    - name: Restrict the dedicated export to the selected node addresses
+      ansible.builtin.copy:
+        content: "{{ pi_nfs_export_config }}"
+        dest: /etc/exports.d/kubedev.exports
+        force: false
+        mode: '0644'
+      no_log: true
+      diff: false
+
+    - name: Let the root-squashed CSI controller create directories without modifying volume contents
+      ansible.builtin.file:
+        path: /srv/kubedev-nfs
+        state: directory
+        owner: '65534'
+        group: '65534'
+        # Match the CSI mount mode on both the export root and new subdirectories.
+        mode: '0770'
+
+    - name: Enable the dedicated service without restarting an active server
+      ansible.builtin.systemd_service:
+        name: nfs-server.service
+        enabled: true
+        state: started
+      when: not (ansible_check_mode and pi_nfs_packages is changed)
+
+    - name: Verify the kernel serves NFSv4.1 without NFSv2 or NFSv3
+      ansible.builtin.command: cat /proc/fs/nfsd/versions
+      changed_when: false
+      register: pi_nfs_protocols
+      failed_when: >-
+        pi_nfs_protocols.rc != 0 or '+4.1' not in pi_nfs_protocols.stdout.split()
+        or '+3' in pi_nfs_protocols.stdout.split() or '+2' in pi_nfs_protocols.stdout.split()
+      when: not ansible_check_mode
+
+    - name: Confirm that the kernel exports the dedicated directory only to approved clients
+      ansible.builtin.command: /usr/sbin/exportfs -s
+      changed_when: false
+      register: pi_nfs_exports
+      vars:
+        clients: "{{ pi_nfs_exports.stdout | regex_findall('(?m)^/srv/kubedev-nfs\\s+([0-9.]+)\\(') }}"
+      failed_when: >-
+        pi_nfs_exports.rc != 0 or clients | sort != pi_nfs_clients | sort
+        or pi_nfs_exports.stdout_lines | length != pi_nfs_clients | length
+        or 'no_root_squash' in pi_nfs_exports.stdout
+      no_log: true
+      when: not ansible_check_mode

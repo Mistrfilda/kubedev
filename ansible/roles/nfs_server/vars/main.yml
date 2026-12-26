@@ -1,0 +1,11 @@
+---
+pi_nfs_server_config: |
+  # Managed by kubedev
+  [nfsd]
+  vers2=n
+  vers3=n
+  vers4=y
+  udp=n
+pi_nfs_export_config: |
+  # Managed by kubedev
+  /srv/kubedev-nfs{% for client in pi_nfs_clients %} {{ client }}(rw,sync,no_subtree_check,root_squash,anonuid=65534,anongid=65534){% endfor %}

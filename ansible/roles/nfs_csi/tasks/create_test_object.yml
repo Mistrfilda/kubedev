@@ -1,0 +1,51 @@
+---
+- name: "Create test {{ pi_nfs_resource.kind }} {{ pi_nfs_resource.metadata.name }}"
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['create', '-f', '-', '-o', 'name'] }}"
+    stdin: "{{ pi_nfs_resource | to_json }}"
+
+- name: Verify the new volume before creating either pod
+  when: pi_nfs_resource.kind == 'PersistentVolumeClaim'
+  block:
+    - name: Wait for the test claim to bind
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['get', 'pvc/nfs-smoke', '-n', 'kubedev-nfs-test', '-o', 'json'] }}"
+      changed_when: false
+      register: pi_nfs_claim
+      until: pi_nfs_claim.rc == 0 and (pi_nfs_claim.stdout | from_json).status.phase == 'Bound'
+      delay: 3
+      retries: 40
+      no_log: true
+
+    - name: Require a new dynamically provisioned volume for this claim UID
+      vars:
+        pvc: "{{ pi_nfs_claim.stdout | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - pvc.spec.storageClassName == 'nfs-shared'
+          - pvc.spec.volumeName == 'pvc-' ~ pvc.metadata.uid
+        fail_msg: The smoke claim may have bound to existing storage. No test pods will be started.
+        quiet: true
+
+    - name: Inspect the bound volume without exposing the server address
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['get', 'pv', (pi_nfs_claim.stdout | from_json).spec.volumeName, '-o', 'json'] }}"
+      changed_when: false
+      register: pi_nfs_volume
+      no_log: true
+
+    - name: Require the correct claim, CSI server, private subdirectory and retention policy
+      vars:
+        pv: "{{ (pi_nfs_volume.stdout | from_json).spec }}"
+        pvc: "{{ pi_nfs_claim.stdout | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - pv.claimRef.uid == pvc.metadata.uid
+          - pv.claimRef.namespace == 'kubedev-nfs-test' and pv.claimRef.name == 'nfs-smoke'
+          - pv.persistentVolumeReclaimPolicy == 'Retain'
+          - pv.csi.driver == 'nfs.csi.k8s.io'
+          - pv.csi.volumeAttributes.server == ansible_host
+          - pv.csi.volumeAttributes.share == pi_nfs_class.parameters.share
+          - pv.csi.volumeAttributes.subdir == pvc.spec.volumeName
+        fail_msg: Unexpected NFS volume. Inspect the binding before allowing test writes.
+        quiet: true

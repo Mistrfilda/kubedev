@@ -28,27 +28,31 @@ to manage applications.
 - [ ] Rehearse restoring maintenance files and enabling jobs after data recovery with isolated test data and endpoints.
 - [ ] Rehearse on isolated spare media. Reboot, verify MicroK8s and repeat with zero changes.
 
-### 2. Add a worker
+### 2. Test NFS on the primary
+
+- [x] Prepare the [dedicated NFS export and CSI driver](nfs.md), a non-default `nfs-shared` StorageClass and an isolated test PVC. Preview on the primary.
+- [x] Install the server, client, driver and StorageClass. Repeat the preview and verify existing bindings and the default class.
+- [x] Run the [two-pod test](../storage/nfs-smoke.yaml) on the primary and verify data across the mounts.
+
+### 3. Add a worker
 
 - [ ] Complete the [pre-join checks](#before-admitting-the-first-worker), including MariaDB upgrade and rollback tests.
 - [ ] Automate worker setup and a worker-only join. Verify that a repeat run skips the join.
 - [ ] Run the [Gotenberg test](#joining-testing-and-removing-a-worker), retire the worker and rejoin it.
 
-### 3. Share a dedicated directory over NFS
+### 4. Verify shared storage across nodes
 
-- [ ] Use Ansible to export a new directory on the primary's NVMe only to cluster nodes. Keep existing hostpath volumes private.
-- [ ] Configure NFS clients on every Pi. Test access with the application's user and group IDs.
-
-### 4. Connect Kubernetes to NFS
-
-- [ ] Add the [NFS CSI driver](https://canonical.com/microk8s/docs/how-to-nfs) and a separate `nfs-shared` StorageClass. Keep the existing default.
+- [ ] Extend the primary-only play to permit verified workers and configure their NFS clients. Test access with the application's user and group IDs.
 - [ ] Mount one disposable `ReadWriteMany` claim on both nodes. Verify concurrent writes and cross-node reads.
 
 ### 5. Move selected Tracker jobs
 
 - [ ] Back up affected data off the Pi and test recovery before switching claims. Keep the original PVCs for rollback.
 - [ ] Move PHP and job logs to a new shared claim. Check Morris, log rotation and the two [jobs that need only logs](#which-workloads-can-move).
-- [ ] Test [`emptyDir`](https://kubernetes.io/docs/concepts/storage/volumes/#emptydir) for Puppeteer. Verify retries after pod loss and decide which JSON files need archiving.
+- [x] Move [Nginx logs](pvc-migration.md#nginx-logs) to their own NFS claim. Verify the off-device archive, original log data and new writes.
+- [ ] Move Puppeteer files to their own NFS claim using the [PVC migration plan](pvc-migration.md).
+- [x] Verify [OAuth permissions](pvc-migration.md#oauth-permissions) on the current PHP pod.
+- [ ] Copy the existing OAuth keys manually on the primary after the other migrations. Adapt the init container before switching PHP and verify sign-in.
 - [ ] Run one scraping job on the worker, verify the import and then expand gradually.
 
 ### 6. Automate backups and rehearse recovery
@@ -97,7 +101,7 @@ the running pods. Recheck the live bindings and node affinity before changing pl
 |---|---|---|
 | [Gotenberg](../deployment/gotenberg-deployment.yaml) | Temporary `emptyDir`, HTTP health probes, no PVC | Test a separate instance on the worker. After the trial, consider a soft preference for workers so the primary can still run it. |
 | [Valkey](valkey.md) | No PVC, but one in-memory instance holds both sessions and cache | Keep on the primary initially. Changing its pod template can restart it and log users out. |
-| [Tracker PHP](../deployment/my-portfolio-tracker-php-deployment.yaml), Nginx and Morris | PHP uses OAuth keys, logs and browser files. Morris reads the same logs. Nginx has another log claim. | Keep these pods with their claims. Moving PHP requires a plan for keys, files and log collection. |
+| [Tracker PHP](../deployment/my-portfolio-tracker-php-deployment.yaml), Nginx and Morris | PHP uses local OAuth keys, logs and browser files. Morris reads the same logs. Nginx logs use NFS. | Keep PHP and Morris with their local claims. Keep Nginx on the primary until the worker has NFS access and passes a write test. |
 | [Scheduled jobs](../cronjobs/my-portfolio-tracker-cronjobs.yaml) and [consumers](../cronjobs/my-portfolio-tracker-queues-consumers.yaml) | All 17 CronJobs mount the log PVC. Fifteen also mount the browser files PVC. | Keep on the primary. The work report and Redis cache cleanup jobs need only the log claim and are candidates after log collection is decoupled. |
 | MariaDB, RabbitMQ, Uptime Kuma and registry | Each has its own local data. RabbitMQ's StatefulSet creates its claim from a template. | Keep on the primary. Verify backups and restore procedures before considering storage changes. |
 

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 from socketserver import UnixStreamServer
 import subprocess
 import sys
@@ -54,7 +55,8 @@ class AnsibleTests(unittest.TestCase):
 
     def test_public_example(self):
         self.check_playbook(EXAMPLE)
-        for playbook in ("audit.yml", "bootstrap.yml", "apt.yml", "microk8s.yml", "primary.yml", "maintenance.yml", "site.yml"):
+        for playbook in ("audit.yml", "bootstrap.yml", "apt.yml", "microk8s.yml", "primary.yml", "maintenance.yml",
+                         "site.yml", "nfs.yml"):
             with self.subTest(playbook=playbook):
                 self.check_playbook(EXAMPLE, playbook, "--syntax-check")
 
@@ -94,9 +96,17 @@ class AnsibleTests(unittest.TestCase):
             self.check_playbook(EXAMPLE, "apt.yml", *(["-e", flags] if flags else ["--check"]),
                                 reason="Use the private inventory")
 
+    def test_nfs_guards(self):
+        for flags in ("", "pi_prepare_nfs=pi_b", "pi_test_nfs=pi_b", "pi_prepare_nfs=pi_a pi_test_nfs=pi_a"):
+            self.check_playbook(EXAMPLE, "nfs.yml", *(["-e", flags] if flags else []),
+                                reason="Preview with --check")
+        for flags in (["--check"], ["-e", "pi_prepare_nfs=pi_a"], ["-e", "pi_test_nfs=pi_a"]):
+            self.check_playbook(EXAMPLE, "nfs.yml", *flags, reason="Use the private inventory")
+
     def test_site_guards(self):
         for flags in ("", "pi_prepare_primary=pi_b", "pi_prepare_primary=pi_a pi_install_packages=pi_a",
                       "pi_prepare_primary=pi_a pi_update_cache=pi_a", "pi_prepare_primary=pi_a pi_upgrade_packages=pi_a",
+                      "pi_prepare_primary=pi_a pi_prepare_nfs=pi_a", "pi_prepare_primary=pi_a pi_test_nfs=pi_a",
                       "pi_prepare_primary=pi_a pi_enable_jobs=pi_a", "pi_prepare_primary=pi_a pi_enable_retention=pi_a"):
             with self.subTest(flags=flags):
                 self.check_playbook(EXAMPLE, "site.yml", *(["-e", flags] if flags else []),
@@ -182,6 +192,99 @@ class AnsibleTests(unittest.TestCase):
             "tasks": [{"ansible.builtin.import_tasks": str(tasks / name)} for name in files],
         }]))
         return playbook
+
+    def test_nfs_storage(self):
+        # Substitute the server and chart install. All kubectl and Helm calls go to a local fixture.
+        root = self.directory / "ansible"
+        role = root / "roles/nfs_csi"
+        shutil.copytree(ANSIBLE / "roles/nfs_csi", role)
+        server = root / "roles/nfs_server/tasks"
+        server.mkdir(parents=True)
+        (server / "main.yml").write_text('- debug: {msg: "server fixture"}\n')
+        (role / "tasks/install.yml").write_text('- debug: {msg: "install fixture"}\n')
+        (self.directory / "storage").mkdir()
+        shutil.copy(ANSIBLE.parent / "storage/nfs-smoke.yaml", self.directory / "storage")
+        fake = self.directory / "microk8s"
+        fake.write_text(f"#!{sys.executable}\n" + """
+from pathlib import Path
+import json, sys
+root = Path(__file__).parent
+state = json.loads((root / "state").read_text())
+args = sys.argv[1:]
+def record(value):
+    with (root / "writes").open("a") as out:
+        print(json.dumps(value), file=out)
+
+if args[0] == "helm3" and args[2] == "list":
+    print(json.dumps(state.get("releases", [])))
+elif args[:2] == ["get", "nodes"]:
+    print(state.get("nodes", "node/pi"))
+elif args[0] == "get":
+    if args[1] in state:
+        print(json.dumps(state[args[1]]))
+elif args[0] == "create":
+    data = sys.stdin.read()
+    if "--dry-run=client" not in args:
+        record(json.loads(data))
+    elif "kind: Namespace" in data:
+        print("namespace/kubedev-nfs-test\\npersistentvolumeclaim/nfs-smoke\\npod/nfs-writer\\npod/nfs-reader")
+elif args[:3] != ["-n", "kube-system", "rollout"] and args[0] != "wait":
+    sys.exit(1)
+""")
+        fake.chmod(0o700)
+        fixture = root / "fixture.yml"
+        fixture.write_text(json.dumps([{
+            "hosts": "localhost", "connection": "local", "gather_facts": False,
+            "vars": {"ansible_python_interpreter": "{{ ansible_playbook_python }}", "ansible_become": False,
+                     "ansible_host": "192.0.2.1", "k8s_context": "test", "k8s_node_name": "pi",
+                     "microk8s": str(fake), "kubectl": [str(fake)]},
+            "roles": ["nfs_csi"],
+        }]))
+
+        def run(state, *options, reject=False):
+            (self.directory / "state").write_text(json.dumps(state))
+            writes = self.directory / "writes"
+            writes.write_text("")
+            output = self.check_playbook("localhost,", fixture, "-e", f"pi_nfs_kubelet={root}", *options, reject=reject)
+            self.assertNotIn("192.0.2.1", output)
+            return [json.loads(line) for line in writes.read_text().splitlines()]
+
+        smoke = ("-e", "pi_test_nfs=localhost")
+        self.assertEqual(run({}, "--check"), [])
+        self.assertEqual(run({}, *smoke, reject=True), [])
+        self.assertEqual(run({"nodes": "node/pi\nnode/worker"}, reject=True), [])
+        self.assertEqual(run({"csidriver/nfs.csi.k8s.io": {}}, reject=True), [])
+        storage_class, = run({})
+        self.assertEqual(storage_class["metadata"], {"name": "nfs-shared"})
+        self.assertEqual(storage_class["provisioner"], "nfs.csi.k8s.io")
+        self.assertEqual(storage_class["reclaimPolicy"], "Retain")
+        self.assertEqual(storage_class["parameters"]["share"], "/srv/kubedev-nfs")
+        self.assertEqual(storage_class["parameters"]["server"], "192.0.2.1")
+        configured = {
+            "releases": [{"namespace": "kube-system", "status": "deployed", "chart": "csi-driver-nfs-4.13.6"}],
+            "csidriver/nfs.csi.k8s.io": {}, "deployment/csi-nfs-controller": {}, "daemonset/csi-nfs-node": {},
+            "storageclass/nfs-shared": storage_class,
+        }
+        self.assertEqual(run(configured), [])
+        self.assertEqual(run(configured, "--check", *smoke), [])
+        configured["pvc/nfs-smoke"] = {
+            "metadata": {"uid": "fixture"}, "status": {"phase": "Bound"},
+            "spec": {"storageClassName": "nfs-shared", "volumeName": "pvc-fixture"},
+        }
+        configured["pv"] = {"spec": {
+            "claimRef": {"uid": "fixture", "name": "nfs-smoke", "namespace": "kubedev-nfs-test"},
+            "persistentVolumeReclaimPolicy": "Retain",
+            "csi": {"driver": "nfs.csi.k8s.io", "volumeAttributes": {
+                "server": "192.0.2.1", "share": "/srv/kubedev-nfs", "subdir": "pvc-fixture"}},
+        }}
+        self.assertEqual([obj["kind"] for obj in run(configured, *smoke)],
+                         ["Namespace", "PersistentVolumeClaim", "Pod", "Pod"])
+        self.assertEqual(run({**configured, "namespace/kubedev-nfs-test": {}}, *smoke, reject=True), [])
+        configured["pv"]["spec"]["csi"]["volumeAttributes"]["subdir"] = "foreign"
+        self.assertEqual([obj["kind"] for obj in run(configured, *smoke, reject=True)],
+                         ["Namespace", "PersistentVolumeClaim"])
+        storage_class["reclaimPolicy"] = "Delete"
+        self.assertEqual(run(configured, reject=True), [])
 
     def test_downloader(self):
         source = self.directory / "fixture.sh"

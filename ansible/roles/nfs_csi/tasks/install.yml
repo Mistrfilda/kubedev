@@ -1,0 +1,27 @@
+---
+- name: Allocate a temporary file as the deployment account
+  ansible.builtin.tempfile:
+    suffix: .tgz
+  register: pi_nfs_archive
+
+- name: Install the verified chart without changing Helm repository settings
+  block:
+    - name: Download the versioned chart and verify its pinned checksum
+      ansible.builtin.get_url:
+        url: "https://raw.githubusercontent.com/kubernetes-csi/csi-driver-nfs/master/charts/v{{ pi_nfs_chart }}/csi-driver-nfs-{{ pi_nfs_chart }}.tgz"
+        dest: "{{ pi_nfs_archive.path }}"
+        checksum: "sha256:{{ pi_nfs_digest }}"
+        use_netrc: false
+        mode: '0600'
+
+    - name: Install the NFS controller and node plugin for MicroK8s
+      ansible.builtin.command:
+        argv: >-
+          {{ pi_nfs_helm + ['install', 'csi-driver-nfs', pi_nfs_archive.path,
+             '--namespace', 'kube-system', '--atomic', '--timeout', '5m',
+             '--set', 'kubeletDir=' ~ pi_nfs_kubelet, '--set', 'controller.enableSnapshotter=false'] }}
+  always:
+    - name: Remove only this run's downloaded chart
+      ansible.builtin.file:
+        path: "{{ pi_nfs_archive.path }}"
+        state: absent

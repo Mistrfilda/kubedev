@@ -1,0 +1,39 @@
+---
+- name: Validate the inventory before connecting
+  ansible.builtin.import_playbook: validate.yml
+
+- name: Prepare or test isolated NFS storage on the primary Pi
+  hosts: primary
+  gather_facts: false
+  become: false
+  vars:
+    microk8s: /snap/bin/microk8s
+    kubectl: ["{{ microk8s }}", kubectl, "--context={{ k8s_context }}", --request-timeout=15s]
+    pi_nfs_clients: ["{{ ansible_host }}"]
+  pre_tasks:
+    - name: Require an explicit NFS operation or a preview
+      vars:
+        targets: "{{ [pi_prepare_nfs, pi_test_nfs] | select('defined') | list }}"
+      ansible.builtin.assert:
+        that:
+          - targets == [inventory_hostname] or (ansible_check_mode and targets == [])
+          - pi_prepare_primary is undefined
+        fail_msg: Preview with --check and select either pi_prepare_nfs or pi_test_nfs with the primary alias.
+        quiet: true
+
+    - name: Confirm the host identity
+      ansible.builtin.import_tasks: tasks/identity.yml
+
+    - name: Restrict the first export to the primary's private IPv4 address
+      ansible.builtin.assert:
+        that:
+          - ansible_host is match('^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)[0-9.]+$')
+          - pi_nfs_clients == [ansible_host]
+        fail_msg: Use the primary's LAN IPv4 address and keep the client list restricted to that node.
+        quiet: true
+
+    - name: Verify the context, namespace, Ready condition and node IP
+      ansible.builtin.import_tasks: tasks/cluster_identity.yml
+
+  roles:
+    - nfs_csi
