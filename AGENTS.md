@@ -46,9 +46,9 @@ scripts before relying on dated observations or installation examples.
 - Keep credentials, push URLs, key material, kubeconfigs, dumps and private configuration
   out of Git and reports. Some existing files contain credentials. Inspect only the fields
   needed for the task and avoid dumping full manifests, Secret payloads or unfiltered logs.
-- Keep the [NFS pilot](docs/nfs.md) isolated from existing claims. Its two test pods
-  use synthetic data. Treat [moving Tracker files](docs/pvc-migration.md) as a separate
-  operation with stopped writers and verified copies.
+- Keep the [NFS test PVC](docs/nfs.md) isolated from [active Tracker volumes](docs/pvc-migration.md).
+  Preserve the retired hostpath claims. A release must use the current NFS manifests.
+  Treat any further migration as a separate operation with stopped writers and verified copies.
 
 ## Local checks
 

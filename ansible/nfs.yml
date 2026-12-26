@@ -13,12 +13,12 @@
   pre_tasks:
     - name: Require an explicit NFS operation or a preview
       vars:
-        targets: "{{ [pi_prepare_nfs, pi_test_nfs] | select('defined') | list }}"
+        targets: "{{ [pi_prepare_nfs, pi_test_nfs, pi_prepare_oauth_nfs] | select('defined') | list }}"
       ansible.builtin.assert:
         that:
           - targets == [inventory_hostname] or (ansible_check_mode and targets == [])
           - pi_prepare_primary is undefined
-        fail_msg: Preview with --check and select either pi_prepare_nfs or pi_test_nfs with the primary alias.
+        fail_msg: Preview with --check and select one of pi_prepare_nfs, pi_test_nfs or pi_prepare_oauth_nfs with the primary alias.
         quiet: true
 
     - name: Confirm the host identity

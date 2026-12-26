@@ -20,7 +20,7 @@ or Kubernetes manifests.
 
 - [Original MicroK8s installation](docs/init.md)
 - [Migration to Traefik and MetalLB](docs/traefik.md)
-- [Test NFS on the primary Pi](docs/nfs.md) and [plan the Tracker PVC migration](docs/pvc-migration.md)
+- [Set up NFS on the primary Pi](docs/nfs.md) and [check Tracker volumes and permissions](docs/pvc-migration.md)
 - [MicroK8s updates](docs/k8s-update.md)
 - [MicroK8s certificate renewal](docs/refresh-certs.md)
 - [Disk cleanup and backup retention](docs/cleanup.md)

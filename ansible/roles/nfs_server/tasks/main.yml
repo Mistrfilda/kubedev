@@ -1,23 +1,6 @@
 ---
-- name: Check the NVMe root, proposed directory and existing exports without exposing client addresses
-  ansible.builtin.command:
-    argv:
-      - "{{ ansible_python_interpreter }}"
-      - -IB
-      - -c
-      - "{{ lookup('ansible.builtin.file', role_path ~ '/files/inspect_server.py') }}"
-    stdin: "{{ {'config': pi_nfs_server_config, 'exports': pi_nfs_export_config} | to_json }}"
-  register: pi_nfs_inspection
-  check_mode: false
-  changed_when: false
-  failed_when: false
-  no_log: true
-
-- name: Refuse to adopt existing storage or change other NFS exports
-  ansible.builtin.assert:
-    that: pi_nfs_inspection.rc == 0
-    fail_msg: Check the root NVMe mount, server state, export directory and existing NFS configuration.
-    quiet: true
+- name: Check for unsafe paths and unrelated exports before installing the server
+  ansible.builtin.import_tasks: inspect.yml
 
 - name: Install missing NFS packages without starting the server during installation
   ansible.builtin.apt:
@@ -93,15 +76,9 @@
         or '+3' in pi_nfs_protocols.stdout.split() or '+2' in pi_nfs_protocols.stdout.split()
       when: not ansible_check_mode
 
-    - name: Confirm that the kernel exports the dedicated directory only to approved clients
-      ansible.builtin.command: /usr/sbin/exportfs -s
-      changed_when: false
-      register: pi_nfs_exports
+    - name: Confirm that the active exports match the managed configuration
+      ansible.builtin.import_tasks: inspect.yml
       vars:
-        clients: "{{ pi_nfs_exports.stdout | regex_findall('(?m)^/srv/kubedev-nfs\\s+([0-9.]+)\\(') }}"
-      failed_when: >-
-        pi_nfs_exports.rc != 0 or clients | sort != pi_nfs_clients | sort
-        or pi_nfs_exports.stdout_lines | length != pi_nfs_clients | length
-        or 'no_root_squash' in pi_nfs_exports.stdout
-      no_log: true
+        pi_nfs_check_live: true
+        pi_nfs_verify: true
       when: not ansible_check_mode

@@ -17,17 +17,22 @@ deployment manifest before publishing.
 
 ### 1. Create the volumes from the `volumes` directory
 
-Nginx needs the [NFS server and CSI driver](nfs.md) and a bound
-`my-pt-nginx-log-nfs` claim in `default`. Provision it before deploying Nginx.
-For an existing installation, [copy and verify the logs](pvc-migration.md#nginx-logs)
-before switching the Deployment. Keep the original `my-pt-pvc` bound.
+Prepare the [NFS server and CSI driver](nfs.md) and the [read-only OAuth
+export](nfs.md#prepare-the-oauth-export) first. On an existing installation,
+check the [migration record](pvc-migration.md) before touching any volume.
+Keep the original hostpath claims bound for recovery.
 
 ```shell
 microk8s kubectl apply -f my-portfolio-tracker-nginx-log-nfs-pvc.yaml
-microk8s kubectl apply -f my-portfolio-tracker-log-pvc.yaml
-microk8s kubectl apply -f my-portfolio-tracker-puppeter-pvc.yaml
-microk8s kubectl apply -f my-portfolio-tracker-oauth-pvc.yaml
+microk8s kubectl apply -f my-portfolio-tracker-log-nfs-pvc.yaml
+microk8s kubectl apply -f my-portfolio-tracker-puppeter-nfs-pvc.yaml
+microk8s kubectl apply -f my-portfolio-tracker-oauth-nfs-pvc.yaml
+microk8s kubectl -n default get pvc my-pt-nginx-log-nfs my-pt-log-nfs my-pt-puppeter-nfs my-pt-oauth-nfs
 ```
+
+Verify all four bindings and [prepare the directory permissions](pvc-migration.md#php-logs-and-puppeteer)
+on the server before starting workloads. Restore the [original OAuth keys](#oauth-keys)
+before starting PHP. The release script applies only the OAuth claim automatically.
 
 ### 2. Build the images
 
@@ -81,52 +86,28 @@ kubectl apply -f my-portfolio-tracker-nginx-ingress.yaml
 
 ## OAuth keys
 
-The PHP pod mounts 1 GiB of `microk8s-hostpath` storage at `/var/resources/oauth` through
-`my-pt-oauth-pvc`. The init container sets the directory owner to `www-data` and its mode
-to `0700`, preserving existing keys. The application repository's `deploy-update-k8s-versions.sh`
-script updates both PHP image tags in the Deployment.
+The [PHP Deployment](../deployment/my-portfolio-tracker-php-deployment.yaml)
+mounts `my-pt-oauth-nfs` read-only at `/var/resources/oauth`. The image must use
+`resources/oauth` for `api.oauth.keysDirectory`. The init container runs as
+`www-data` and checks directory traversal and three nonempty readable files.
+It cannot fix ownership or generate keys on this mount.
 
-The deployed application image must use the default path `resources/oauth` for
-`api.oauth.keysDirectory`. Before switching from the old path `var/oauth`, move the
-existing keys to the PVC, preserving their contents and permissions. **Generate keys
-only on an empty volume.** Replacing the keys invalidates existing tokens and interrupts
-sign-ins in progress.
+Restore the original files on the primary **before** deploying PHP. Follow the
+[permissions checklist](pvc-migration.md#oauth-permissions). Replacing keys
+invalidates tokens and can interrupt sign-ins. For a completely new installation,
+generate keys once using the application’s provisioning procedure on private,
+writable storage, then install them on the server. Keep an independent secure backup.
 
-From the root of this repository, apply the manifests in the following order.
-On the cluster node, you can use `microk8s kubectl`.
-
-```bash
-kubectl -n default apply -f volumes/my-portfolio-tracker-oauth-pvc.yaml
-kubectl -n default apply -f deployment/my-portfolio-tracker-php-deployment.yaml
-kubectl -n default rollout status deployment/php-deployment
-```
-
-The `scripts/deploy-my-portfolio-tracker.sh` script automatically applies the PVC before
-the Deployment. The PVC may remain `Pending` until a pod uses it (`WaitForFirstConsumer`).
-
-For a new, empty volume, run this command once after the first deployment.
+From the node, verify the binding and init result without printing key contents.
 
 ```bash
-kubectl -n default exec deployment/php-deployment -c php-container -- \
-    su -s /bin/sh www-data -c 'cd /var && bin/console oauth:keys:generate'
+microk8s kubectl -n default get pvc my-pt-oauth-nfs
+microk8s kubectl -n default rollout status deployment/php-deployment
+microk8s kubectl -n default get pods -l app=my-pt-php-app -o jsonpath='{.items[*].status.initContainerStatuses[0].state.terminated.exitCode}'
 ```
 
-The command creates keys with mode `0600` and refuses to overwrite existing keys.
-Subsequent deployments preserve the keys on the PVC. Previously registered OAuth
-clients do not need to be recreated.
-
-Check the PVC status and file permissions without printing the key contents.
-
-```bash
-kubectl -n default get pvc my-pt-oauth-pvc
-kubectl -n default exec deployment/php-deployment -c php-container -- \
-    ls -ld /var/resources/oauth /var/resources/oauth/private.key /var/resources/oauth/public.key /var/resources/oauth/encryption.key
-```
-
-Back up the keys separately and keep the PVC during routine deployments. The storage
-class uses the `Delete` reclaim policy, so deleting the PVC can also delete its data.
-[MicroK8s hostpath storage](https://canonical.com/microk8s/docs/addon-hostpath-storage)
-stores data on a single node and provides no backup.
+Expect a bound volume, a ready rollout and exit code `0`. Verify sign-in and an
+existing session separately. The permission check alone cannot validate a token.
 
 ## Redis cache cleanup
 

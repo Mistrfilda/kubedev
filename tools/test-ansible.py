@@ -97,16 +97,19 @@ class AnsibleTests(unittest.TestCase):
                                 reason="Use the private inventory")
 
     def test_nfs_guards(self):
-        for flags in ("", "pi_prepare_nfs=pi_b", "pi_test_nfs=pi_b", "pi_prepare_nfs=pi_a pi_test_nfs=pi_a"):
+        for flags in ("", "pi_prepare_nfs=pi_b", "pi_test_nfs=pi_b", "pi_prepare_nfs=pi_a pi_test_nfs=pi_a",
+                      "pi_prepare_oauth_nfs=pi_b", "pi_prepare_nfs=pi_a pi_prepare_oauth_nfs=pi_a"):
             self.check_playbook(EXAMPLE, "nfs.yml", *(["-e", flags] if flags else []),
                                 reason="Preview with --check")
-        for flags in (["--check"], ["-e", "pi_prepare_nfs=pi_a"], ["-e", "pi_test_nfs=pi_a"]):
+        for flags in (["--check"], ["-e", "pi_prepare_nfs=pi_a"], ["-e", "pi_test_nfs=pi_a"],
+                      ["-e", "pi_prepare_oauth_nfs=pi_a"]):
             self.check_playbook(EXAMPLE, "nfs.yml", *flags, reason="Use the private inventory")
 
     def test_site_guards(self):
         for flags in ("", "pi_prepare_primary=pi_b", "pi_prepare_primary=pi_a pi_install_packages=pi_a",
                       "pi_prepare_primary=pi_a pi_update_cache=pi_a", "pi_prepare_primary=pi_a pi_upgrade_packages=pi_a",
                       "pi_prepare_primary=pi_a pi_prepare_nfs=pi_a", "pi_prepare_primary=pi_a pi_test_nfs=pi_a",
+                      "pi_prepare_primary=pi_a pi_prepare_oauth_nfs=pi_a",
                       "pi_prepare_primary=pi_a pi_enable_jobs=pi_a", "pi_prepare_primary=pi_a pi_enable_retention=pi_a"):
             with self.subTest(flags=flags):
                 self.check_playbook(EXAMPLE, "site.yml", *(["-e", flags] if flags else []),
@@ -201,6 +204,7 @@ class AnsibleTests(unittest.TestCase):
         server = root / "roles/nfs_server/tasks"
         server.mkdir(parents=True)
         (server / "main.yml").write_text('- debug: {msg: "server fixture"}\n')
+        (server / "oauth.yml").write_text('- debug: {msg: "OAuth server fixture"}\n')
         (role / "tasks/install.yml").write_text('- debug: {msg: "install fixture"}\n')
         (self.directory / "storage").mkdir()
         shutil.copy(ANSIBLE.parent / "storage/nfs-smoke.yaml", self.directory / "storage")
@@ -224,7 +228,7 @@ elif args[0] == "get":
         print(json.dumps(state[args[1]]))
 elif args[0] == "create":
     data = sys.stdin.read()
-    if "--dry-run=client" not in args:
+    if not any(arg.startswith("--dry-run=") for arg in args):
         record(json.loads(data))
     elif "kind: Namespace" in data:
         print("namespace/kubedev-nfs-test\\npersistentvolumeclaim/nfs-smoke\\npod/nfs-writer\\npod/nfs-reader")
@@ -267,6 +271,31 @@ elif args[:3] != ["-n", "kube-system", "rollout"] and args[0] != "wait":
         }
         self.assertEqual(run(configured), [])
         self.assertEqual(run(configured, "--check", *smoke), [])
+        oauth = ("-e", "pi_prepare_oauth_nfs=localhost")
+        self.assertEqual(run({}, *oauth, reject=True), [])
+        self.assertEqual(run(configured, "--check", *oauth), [])
+        pv, = run(configured, *oauth)
+        self.assertEqual(pv["kind"], "PersistentVolume")
+        self.assertEqual(pv["metadata"]["name"], "my-pt-oauth-nfs-pv")
+        spec = pv["spec"]
+        self.assertEqual(spec["nfs"], {"server": "192.0.2.1", "path": "/srv/kubedev-oauth", "readOnly": True})
+        self.assertEqual(spec["claimRef"], {"name": "my-pt-oauth-nfs", "namespace": "default"})
+        self.assertEqual(spec["storageClassName"], "")
+        self.assertEqual(spec["persistentVolumeReclaimPolicy"], "Retain")
+        self.assertEqual(spec["accessModes"], ["ReadOnlyMany"])
+        self.assertIn("ro", spec["mountOptions"])
+        pv["status"] = {"phase": "Available"}
+        existing = {**configured, "pv/my-pt-oauth-nfs-pv": pv}
+        self.assertEqual(run(existing, *oauth), [])
+        pv["status"]["phase"] = "Bound"
+        spec["claimRef"]["uid"] = "reserved"
+        existing["pvc/my-pt-oauth-nfs"] = {
+            "metadata": {"uid": "reserved"}, "status": {"phase": "Bound"},
+            "spec": {"volumeName": "my-pt-oauth-nfs-pv"},
+        }
+        self.assertEqual(run(existing, *oauth), [])
+        spec["nfs"]["readOnly"] = False
+        self.assertEqual(run(existing, *oauth, reject=True), [])
         configured["pvc/nfs-smoke"] = {
             "metadata": {"uid": "fixture"}, "status": {"phase": "Bound"},
             "spec": {"storageClassName": "nfs-shared", "volumeName": "pvc-fixture"},

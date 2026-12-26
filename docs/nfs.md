@@ -39,7 +39,7 @@ ansible-playbook -i "$inventory" ansible/nfs.yml -e pi_prepare_nfs=pi_a
 ```
 
 - The [server role](../ansible/roles/nfs_server/tasks/main.yml) installs missing
-  NFS packages, configures NFSv4 and exports only `/srv/kubedev-nfs` to the primary
+  NFS packages, configures NFSv4 and exports `/srv/kubedev-nfs` to the primary
   IP. It requires an unused directory or its own matching configuration. Resolve
   conflicts manually. Do not remove an existing export to bypass a failed check.
 - The [CSI role](../ansible/roles/nfs_csi/tasks/main.yml) verifies the archive
@@ -51,12 +51,32 @@ ansible-playbook -i "$inventory" ansible/nfs.yml -e pi_prepare_nfs=pi_a
 - The driver creates a subdirectory per volume. The requested size does not
   reserve space on the NVMe. The export uses host-based access and `root_squash`.
   The anonymous identity and the test group share GID 65534. The test PVC holds
-  only synthetic data. [Nginx logs](pvc-migration.md#nginx-logs) use a separate
-  PVC on the same export. Keep [OAuth keys](pvc-migration.md#oauth-permissions)
+  only synthetic data. [Tracker logs and Puppeteer](pvc-migration.md) use three
+  separate claims on this export. Keep [OAuth keys](pvc-migration.md#oauth-permissions)
   off this export.
 
 Repeat the preview. Expect zero changes. On the Pi check the existing default with
 `/snap/bin/microk8s kubectl get storageclass` and compare the audit with the original.
+
+## Prepare the OAuth export
+
+After the base play succeeds, preview the separate read-only export on the primary.
+This check uses sudo to inspect the active export table. The playbook takes the
+server address from the private inventory.
+
+```bash
+ansible-playbook -i "$inventory" ansible/nfs.yml --check -e pi_prepare_oauth_nfs=pi_a
+ansible-playbook -i "$inventory" ansible/nfs.yml -e pi_prepare_oauth_nfs=pi_a
+```
+
+The [server tasks](../ansible/roles/nfs_server/tasks/oauth.yml) prepare
+`/srv/kubedev-oauth` with owner `33:33`, mode `0700` and `ro,root_squash`
+for the primary only. The [static PV](../ansible/roles/nfs_csi/tasks/oauth.yml)
+uses native NFSv4.1 and reserves `my-pt-oauth-nfs-pv` for
+[`default/my-pt-oauth-nfs`](../volumes/my-portfolio-tracker-oauth-nfs-pvc.yaml)
+with `ReadOnlyMany`, `Retain` and no StorageClass. The play does not copy keys.
+Provision the claim and restore files using the [Tracker guide](my-portfolio-tracker.md#oauth-keys).
+Repeat both previews and expect zero changes.
 
 ## Verify the test PVC separately
 

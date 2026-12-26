@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+    name: my-pt-oauth-nfs
+    namespace: default
+spec:
+    storageClassName: ""
+    volumeName: my-pt-oauth-nfs-pv
+    accessModes:
+        - ReadOnlyMany
+    resources:
+        requests:
+            storage: 1Gi

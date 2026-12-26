@@ -9,3 +9,7 @@ pi_nfs_server_config: |
 pi_nfs_export_config: |
   # Managed by kubedev
   /srv/kubedev-nfs{% for client in pi_nfs_clients %} {{ client }}(rw,sync,no_subtree_check,root_squash,anonuid=65534,anongid=65534){% endfor %}
+pi_oauth_export_options: ro,sync,no_subtree_check,root_squash
+pi_oauth_export_config: |
+  # Managed by kubedev
+  /srv/kubedev-oauth {{ ansible_host }}({{ pi_oauth_export_options }})

@@ -24,6 +24,10 @@ inventory outside the checkout. The Tracker version updater can rewrite ignored 
 - **OS packages.** Use [apt.yml](../../../docs/ansible.md#update-debian-packages)
   separately. A preview uses existing indexes. A refresh writes indexes, and an
   upgrade may restart services. Keep Snap refreshes and MicroK8s upgrades separate.
+- **Storage.** The [NFS play](../../../docs/nfs.md) has separate opt-ins for
+  setup, a one-off test and the read-only OAuth export. Preview the selected
+  operation first. The server hosts live Tracker volumes. Keep the original PVCs
+  and never use real files in a test.
 - **Host jobs.** [Maintenance](../../../docs/ansible.md#prepare-host-maintenance)
   prepares files without enabling schedules. Existing jobs keep running. Check
   for a private downloader before assuming a fresh restore is complete. Activate

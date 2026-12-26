@@ -25,4 +25,4 @@ spec:
             volumes:
                 - name: log-data
                   persistentVolumeClaim:
-                      claimName: my-pt-log-pvc
+                      claimName: my-pt-log-nfs

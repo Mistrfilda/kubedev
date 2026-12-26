@@ -16,7 +16,7 @@
         that:
           - pi_prepare_primary == inventory_hostname if pi_prepare_primary is defined else ansible_check_mode
           - pi_update_cache is undefined and pi_upgrade_packages is undefined
-          - pi_prepare_nfs is undefined and pi_test_nfs is undefined
+          - pi_prepare_nfs is undefined and pi_test_nfs is undefined and pi_prepare_oauth_nfs is undefined
           - pi_install_packages is undefined and pi_configure_base is undefined
           - pi_install_microk8s is undefined and pi_enable_addons is undefined
           - pi_prepare_maintenance is undefined and pi_prepare_files is true

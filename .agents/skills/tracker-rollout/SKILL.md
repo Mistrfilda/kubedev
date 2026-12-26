@@ -33,8 +33,10 @@ Read [the deploy script](../../../scripts/deploy-my-portfolio-tracker.sh) before
 It assumes the application namespace is `default` and dependencies already exist.
 Services, Ingress and all Tracker volumes except the OAuth PVC have separate setup steps.
 
-1. Apply the OAuth PVC and scheduled CronJobs. Preserve the init container that sets
-   ownership on `/var/resources/oauth`. Keep retired workers stopped before migrations.
+1. Verify [all four NFS bindings](../../../docs/pvc-migration.md) and apply the
+   OAuth PVC and scheduled CronJobs. Preserve the read-only OAuth mounts and
+   non-root init check. Prepare ownership on the server. Keep retired workers
+   stopped before migrations.
 2. Keep `php-database-migrations` and `php-rabbitmq-queues` suspended as templates.
    The script creates one-off Jobs from them and waits for each in that order.
 3. Apply Nginx and PHP, then wait for both rollouts before recreating consumer CronJobs.

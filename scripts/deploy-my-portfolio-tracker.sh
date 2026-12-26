@@ -29,7 +29,7 @@ wait_for_job() {
 	return 1
 }
 
-microk8s kubectl apply -f "$KUBEDEV_ROOT/volumes/my-portfolio-tracker-oauth-pvc.yaml"
+microk8s kubectl apply -f "$KUBEDEV_ROOT/volumes/my-portfolio-tracker-oauth-nfs-pvc.yaml"
 microk8s kubectl apply -f "$KUBEDEV_ROOT/cronjobs/my-portfolio-tracker-cronjobs.yaml"
 microk8s kubectl delete cronjob php-doctrine-generate-proxies --ignore-not-found=true
 

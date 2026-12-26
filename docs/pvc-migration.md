@@ -7,14 +7,15 @@ migration separately and keep the original PVC bound.
 
 Create a **new, distinct** PVC in `default` for each source. Use `ReadWriteMany` for
 logs and Puppeteer, and a separate [read-only volume for OAuth](#oauth-permissions).
-Each destination needs its own directory. Only the Nginx destination is defined so far.
+All four destinations are active on the primary as of 26 December 2026.
+Each has its own directory and a `Retain` PV. Keep the original PVCs for recovery.
 
 | Original PVC | Destination PVC | Workloads to switch together |
 |---|---|---|
 | `my-pt-pvc` | [`my-pt-nginx-log-nfs`](../volumes/my-portfolio-tracker-nginx-log-nfs-pvc.yaml) | [Nginx](../deployment/my-portfolio-tracker-nginx-deployment.yaml) logs |
-| `my-pt-log-pvc` | `my-pt-log-nfs` | [PHP](../deployment/my-portfolio-tracker-php-deployment.yaml), [Morris](../deployment/moriss-app-log-viewer-deployment.yaml) and all 17 Tracker CronJobs |
-| `my-pt-puppeter-pvc` | `my-pt-puppeter-nfs` | PHP and 15 CronJobs, including both queue consumers. Only `php-work-report-generate` and `php-redis-cache-gc` omit this mount. |
-| `my-pt-oauth-pvc` | `my-pt-oauth-nfs` | PHP and its OAuth init container. Copy the keys manually, last. |
+| `my-pt-log-pvc` | [`my-pt-log-nfs`](../volumes/my-portfolio-tracker-log-nfs-pvc.yaml) | [PHP](../deployment/my-portfolio-tracker-php-deployment.yaml), [Morris](../deployment/moriss-app-log-viewer-deployment.yaml) and all 17 Tracker CronJobs |
+| `my-pt-puppeter-pvc` | [`my-pt-puppeter-nfs`](../volumes/my-portfolio-tracker-puppeter-nfs-pvc.yaml) | PHP and 15 CronJobs, including both queue consumers. Only `php-work-report-generate` and `php-redis-cache-gc` omit this mount. |
+| `my-pt-oauth-pvc` | [`my-pt-oauth-nfs`](../volumes/my-portfolio-tracker-oauth-nfs-pvc.yaml) | PHP and its OAuth init container. Copy the keys on the server, last. |
 
 Include suspended templates, one-off Jobs and both [scheduled](../cronjobs/my-portfolio-tracker-cronjobs.yaml)
 and [consumer](../cronjobs/my-portfolio-tracker-queues-consumers.yaml) manifests.
@@ -64,19 +65,43 @@ Deployment from the Pi checkout. Keep releases paused until that checkout
 references the new claim. Running an older manifest can silently move logging
 back to the old PVC.
 
+## PHP logs and Puppeteer
+
+The migration copied 234 log files and 1,694 Puppeteer files while writers were
+stopped. The local archive on the primary contains these two trees only.
+It shares the NVMe with the PVCs. An independent recovery copy is still needed.
+
+On a fresh volume, identify each directory by its bound PV's
+`spec.csi.volumeAttributes.subdir`. Verify the server and share first. Apply
+these permissions **on the server**, only to the matching volume directory.
+Keep the CSI directory owner `65534:65534` and mode `0770`. Recheck numeric IDs
+on image changes. Never apply these ACLs recursively to the export.
+
+| Volume | Directory ACL and application checks |
+|---|---|
+| PHP logs | Grant `user:33:rwx` and `user:100:r-x`. Use default ACL `user::rwx,user:100:r-x,group::---,mask::r-x,other::---` for newly created files and directories. Check append with a lock, log rotation and access as Morris (UID 100). |
+| Puppeteer | Grant `user:33:rwx`. PHP must own mutable JSON files to change their permissions. Two root-owned JSON files were reassigned to `33:33` on the destination after verification. Check creation, chmod, rename and deletion with test data. |
+
+During maintenance, suspend the two queue consumer schedules first. Let active
+jobs finish. Record the enabled jobs before suspending the other writers.
+Check pending Jobs and manually started Jobs too. Stop Nginx, PHP and Morris
+before the final copy. Update the stopped workload templates and suspended jobs.
+Restore PHP and Morris first, then Nginx and the original schedules. Check for
+missed runs. The migration restored 13 enabled schedules and four suspended ones.
+
 ## OAuth permissions
 
-Leave OAuth on the original PVC while moving logs and Puppeteer. During a separate
-maintenance window, manually copy the [three existing keys](my-portfolio-tracker.md#oauth-keys)
-on the primary into a restricted destination outside the test export. Never print
-or regenerate them. Preserve the current `www-data` owner (`33:33`), directory mode
-`0700` and file modes `0600`. Verify the PHP worker can traverse `/var/resources`
-and read all three files. Recheck the numeric identity if the PHP image changes.
+The [dedicated export](nfs.md#prepare-the-oauth-export) serves the original OAuth
+files read-only. The keys were copied locally on the primary after the other
+two trees. They were excluded from the archive. Keep `root_squash` enabled.
+Both copies are on one disk. A separate secure recovery copy remains outstanding.
 
-Before switching PHP, remove the [init container's](../deployment/my-portfolio-tracker-php-deployment.yaml)
-ownership and mode changes for the new mount. Keep `root_squash` enabled and
-mount the keys read-only. Verify sign-in and an existing token after switching.
-Keep the original PVC for rollback.
+Preserve the [three original keys](my-portfolio-tracker.md#oauth-keys), owner
+`33:33`, directory mode `0700` and file modes `0600`. Never print or regenerate
+them during recovery. The PHP init container runs as `www-data` and checks
+traversal, file type and readability. Both mounts are read-only. Test access
+on an empty target with synthetic files first. A successful discovery endpoint
+check does not verify a real sign-in or an existing token.
 
 ## Copy and switch
 

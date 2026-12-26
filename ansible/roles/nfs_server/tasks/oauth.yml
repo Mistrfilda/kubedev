@@ -1,0 +1,50 @@
+---
+- name: Require the managed server and inspect its active exports
+  ansible.builtin.import_tasks: inspect.yml
+  vars:
+    pi_nfs_check_live: true
+
+- name: Keep the OAuth volume and export together
+  vars:
+    state: "{{ pi_nfs_inspection.stdout | from_json }}"
+  ansible.builtin.assert:
+    that: pi_oauth_storage.results[0].stdout == '' or state.configured
+    fail_msg: The OAuth PV already exists but its storage is missing. Restore the original directory before retrying.
+    quiet: true
+
+- name: Prepare only the separate read-only export
+  become: true
+  vars:
+    state: "{{ pi_nfs_inspection.stdout | from_json }}"
+  block:
+    - name: Create the private directory without changing existing files
+      ansible.builtin.file:
+        path: /srv/kubedev-oauth
+        state: directory
+        owner: '33'
+        group: '33'
+        mode: '0700'
+      when: not state.configured
+
+    - name: Persist the read-only export for the primary node only
+      ansible.builtin.copy:
+        content: "{{ pi_oauth_export_config }}"
+        dest: /etc/exports.d/kubedev-oauth.exports
+        force: false
+        mode: '0644'
+      diff: false
+      no_log: true
+      when: not state.configured
+
+    - name: Activate just the OAuth entry without restarting the server
+      ansible.builtin.command:
+        argv: [/usr/sbin/exportfs, -i, -o, "{{ pi_oauth_export_options }}", "{{ ansible_host }}:/srv/kubedev-oauth"]
+      no_log: true
+      when: not state.exported and not ansible_check_mode
+
+- name: Verify the original and OAuth exports before creating the PV
+  ansible.builtin.import_tasks: inspect.yml
+  vars:
+    pi_nfs_check_live: true
+    pi_nfs_verify: true
+  when: not ansible_check_mode

@@ -17,3 +17,21 @@ pi_nfs_class:
   reclaimPolicy: Retain
   volumeBindingMode: Immediate
   mountOptions: [nfsvers=4.1, hard, nosuid, nodev]
+pi_oauth_volume:
+  apiVersion: v1
+  kind: PersistentVolume
+  metadata:
+    name: my-pt-oauth-nfs-pv
+  spec:
+    capacity: {storage: 1Gi}
+    accessModes: [ReadOnlyMany]
+    storageClassName: ""
+    persistentVolumeReclaimPolicy: Retain
+    claimRef:
+      namespace: default
+      name: my-pt-oauth-nfs
+    mountOptions: [nfsvers=4.1, ro, hard, nosuid, nodev]
+    nfs:
+      server: "{{ ansible_host }}"
+      path: /srv/kubedev-oauth
+      readOnly: true

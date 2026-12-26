@@ -1,0 +1,29 @@
+---
+- name: Check the NVMe root, proposed directories and managed exports without exposing client addresses
+  vars:
+    settings:
+      config: "{{ pi_nfs_server_config }}"
+      exports: "{{ pi_nfs_export_config }}"
+      oauth: "{{ pi_oauth_export_config }}"
+      client: "{{ ansible_host }}"
+      check_live: "{{ pi_nfs_check_live | default(false) }}"
+      verify: "{{ pi_nfs_verify | default(false) }}"
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter }}"
+      - -IB
+      - -c
+      - "{{ lookup('ansible.builtin.file', role_path ~ '/files/inspect_server.py') }}"
+    stdin: "{{ settings | to_json }}"
+  become: "{{ pi_nfs_check_live | default(false) }}"
+  register: pi_nfs_inspection
+  check_mode: false
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: Refuse to adopt existing storage or change other NFS exports
+  ansible.builtin.assert:
+    that: pi_nfs_inspection.rc == 0
+    fail_msg: Check the root NVMe mount, server state, export directories and existing NFS configuration.
+    quiet: true

@@ -52,7 +52,7 @@
       - not pi_nfs_installed or releases[0].status == 'deployed'
       - not pi_nfs_installed or releases[0].chart == 'csi-driver-nfs-' ~ pi_nfs_chart
       - not pi_nfs_class_exists or pi_nfs_installed
-      - pi_test_nfs is undefined or (pi_nfs_installed and pi_nfs_class_exists)
+      - (pi_test_nfs is undefined and pi_prepare_oauth_nfs is undefined) or (pi_nfs_installed and pi_nfs_class_exists)
     fail_msg: Inspect the existing NFS driver and StorageClass. Complete preparation before running the smoke test.
     quiet: true
 

@@ -3,7 +3,7 @@
   ansible.builtin.import_tasks: inspect.yml
 
 - name: Set up the dedicated export and storage class
-  when: pi_test_nfs is undefined
+  when: pi_test_nfs is undefined and pi_prepare_oauth_nfs is undefined
   block:
     - name: Prepare the server and local client
       ansible.builtin.include_role:
@@ -44,4 +44,8 @@
 
 - name: Validate or create the isolated test resources
   ansible.builtin.include_tasks: smoke.yml
-  when: ansible_check_mode or pi_test_nfs is defined
+  when: pi_prepare_oauth_nfs is undefined and (ansible_check_mode or pi_test_nfs is defined)
+
+- name: Prepare the separate read-only OAuth export and prebound volume
+  ansible.builtin.include_tasks: oauth.yml
+  when: pi_prepare_oauth_nfs is defined

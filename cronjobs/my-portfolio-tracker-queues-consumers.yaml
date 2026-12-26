@@ -28,10 +28,10 @@ spec:
                     volumes:
                         - name: log-data
                           persistentVolumeClaim:
-                              claimName: my-pt-log-pvc
+                              claimName: my-pt-log-nfs
                         - name: puppeter
                           persistentVolumeClaim:
-                              claimName: my-pt-puppeter-pvc
+                              claimName: my-pt-puppeter-nfs
 
 ---
 
@@ -65,7 +65,7 @@ spec:
                     volumes:
                         - name: log-data
                           persistentVolumeClaim:
-                              claimName: my-pt-log-pvc
+                              claimName: my-pt-log-nfs
                         - name: puppeter
                           persistentVolumeClaim:
-                              claimName: my-pt-puppeter-pvc
+                              claimName: my-pt-puppeter-nfs

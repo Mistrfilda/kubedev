@@ -48,8 +48,9 @@ ansible-playbook -i "$inventory" ansible/nfs.yml --check
 Run the standalone audit once the checkout and MicroK8s are in place. Keep the
 [private downloader](../docs/ansible.md#prepare-host-maintenance) outside Git and link
 it into `ansible/private-scripts/`. A missing local copy leaves the remote file alone.
-The [NFS pilot](../docs/nfs.md) is a separate play for a single-node cluster.
-Installation and the one-off read/write test have separate opt-ins.
+The [NFS play](../docs/nfs.md) targets the single-node cluster. Base installation,
+the one-off read/write test and the [read-only OAuth export](../docs/nfs.md#prepare-the-oauth-export)
+have separate opt-ins. The play never copies OAuth keys.
 
 ## Debian package updates
 

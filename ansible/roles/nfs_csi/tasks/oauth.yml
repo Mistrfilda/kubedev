@@ -1,0 +1,57 @@
+---
+- name: Inspect the OAuth PV and its reserved claim before exporting anything
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['get', item, '-n', 'default', '--ignore-not-found', '-o', 'json'] }}"
+  loop: [pv/my-pt-oauth-nfs-pv, pvc/my-pt-oauth-nfs]
+  register: pi_oauth_storage
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Refuse to replace an existing volume or adopt another claim
+  vars:
+    pv: "{{ pi_oauth_storage.results[0].stdout | default('{}', true) | from_json }}"
+    pvc: "{{ pi_oauth_storage.results[1].stdout | default('{}', true) | from_json }}"
+    desired: "{{ pi_oauth_volume.spec }}"
+  ansible.builtin.assert:
+    that:
+      - >-
+        not pv or (pv.metadata.deletionTimestamp is undefined
+        and pv.status.phase in ['Available', 'Bound']
+        and pv.spec.nfs == desired.nfs
+        and pv.spec.capacity == desired.capacity
+        and pv.spec.accessModes == desired.accessModes
+        and pv.spec.mountOptions | sort == desired.mountOptions | sort
+        and pv.spec.storageClassName | default('') == ''
+        and pv.spec.persistentVolumeReclaimPolicy == 'Retain'
+        and pv.spec.claimRef.namespace == 'default'
+        and pv.spec.claimRef.name == desired.claimRef.name)
+      - >-
+        (not pvc and (not pv or pv.spec.claimRef.uid is undefined))
+        or (pvc and pv and pvc.metadata.deletionTimestamp is undefined
+        and pvc.status.phase == 'Bound' and pv.status.phase == 'Bound'
+        and pvc.spec.volumeName == pi_oauth_volume.metadata.name
+        and pvc.metadata.uid == pv.spec.claimRef.uid)
+    quiet: true
+    fail_msg: Verify the reserved OAuth volume and its binding manually.
+
+- name: Validate a missing OAuth PV on the server before modifying the host
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['create', '--dry-run=server', '-f', '-', '-o', 'name'] }}"
+    stdin: "{{ pi_oauth_volume | to_json }}"
+  check_mode: false
+  changed_when: ansible_check_mode
+  no_log: true
+  when: pi_oauth_storage.results[0].stdout == ''
+
+- name: Configure only the separate read-only export on the running NFS server
+  ansible.builtin.include_role:
+    name: nfs_server
+    tasks_from: oauth.yml
+
+- name: Create the prebound PV without changing the PHP workload or copying keys
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['create', '-f', '-', '-o', 'name'] }}"
+    stdin: "{{ pi_oauth_volume | to_json }}"
+  no_log: true
+  when: pi_oauth_storage.results[0].stdout == '' and not ansible_check_mode

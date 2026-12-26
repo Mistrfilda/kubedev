@@ -18,13 +18,30 @@ spec:
                   command: ["/bin/sh", "-ec"]
                   args:
                       - |
-                          chown -R www-data:www-data /var/resources/oauth
-                          chmod 0700 /var/resources/oauth
+                          for dir in /var /var/resources /var/resources/oauth; do
+                              if [ -L "$dir" ] || [ ! -d "$dir" ] || [ ! -x "$dir" ]; then
+                                  echo "Cannot traverse $dir as www-data" >&2
+                                  exit 1
+                              fi
+                          done
+                          for key in private.key public.key encryption.key; do
+                              file="/var/resources/oauth/$key"
+                              if [ -L "$file" ] || [ ! -f "$file" ] || [ ! -s "$file" ] || [ ! -r "$file" ]; then
+                                  echo "Missing or unreadable OAuth file: $key" >&2
+                                  exit 1
+                              fi
+                          done
                   securityContext:
-                      runAsUser: 0
+                      runAsNonRoot: true
+                      runAsUser: 33
+                      runAsGroup: 33
+                      allowPrivilegeEscalation: false
+                      capabilities:
+                          drop: [ALL]
                   volumeMounts:
                       - name: oauth
                         mountPath: /var/resources/oauth
+                        readOnly: true
             containers:
                 - name: php-container
                   image: 192.168.1.245:32000/my-portfolio-tracker-php:1.418
@@ -37,13 +54,15 @@ spec:
                         mountPath: /var/puppeter/files
                       - name: oauth
                         mountPath: /var/resources/oauth
+                        readOnly: true
             volumes:
                 - name: log-data
                   persistentVolumeClaim:
-                      claimName: my-pt-log-pvc
+                      claimName: my-pt-log-nfs
                 - name: puppeter
                   persistentVolumeClaim:
-                      claimName: my-pt-puppeter-pvc
+                      claimName: my-pt-puppeter-nfs
                 - name: oauth
                   persistentVolumeClaim:
-                      claimName: my-pt-oauth-pvc
+                      claimName: my-pt-oauth-nfs
+                      readOnly: true

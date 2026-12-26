@@ -52,9 +52,10 @@ and scripts in this repository cover only part of the process.
 
 ## Where routine deployment assumes an existing environment
 
-- Three Tracker PVCs share the selector `type: myptpv`, but only one static PV in Git
-  matches it. On a fresh cluster, check that each claim gets a separate volume.
-  Verify where each volume is mounted before restoring data.
+- Prepare [NFS](nfs.md) and its read-only OAuth export before restoring the four
+  [active Tracker claims](pvc-migration.md). Verify the new CSI directories and
+  restore their access permissions. The old hostpath claims are recovery copies
+  from the switch and contain no later writes.
 - The [MariaDB deployment script](../scripts/deploy-mariadb.sh) requires an existing
   bound PVC and stopped workloads. The [upgrade procedure](mysql.md) covers rollback
   within the same installation. Importing a backup onto a new drive requires a separate
