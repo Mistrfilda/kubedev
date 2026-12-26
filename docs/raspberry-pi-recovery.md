@@ -29,10 +29,9 @@ and scripts in this repository cover only part of the process.
 2. **Set up access to the replacement host.** For a clean installation, follow the
    [first boot and SSH checklist](ansible.md#first-boot-and-ssh-access). Verify the host's
    identity and the IP assignment on the router. Disconnect the original host
-   before reusing its address for SSH and the registry. Reserve the separate
-   `pi_metallb_ip` for Traefik. Check the [ingress migration](ingress.md) and
-   local DNS before assuming the hostname points to the new address. A fresh
-   install does not restore the temporary Service alias. For Wi-Fi, verify the
+   before reusing its address for SSH and the registry. Reserve a separate
+   `pi_metallb_ip` for Traefik outside DHCP and all node addresses. Confirm
+   the standalone DNS record for Tracker points to this address. For Wi-Fi, verify the
    [interface and dispatcher](ingress.md#optional-wi-fi-workaround).
 3. **Restore the host configuration.** Check the clock, NTP synchronization and cgroups.
    At the last check, `cgroup_enable=memory` and `cgroup_memory=1` were active.
@@ -41,17 +40,19 @@ and scripts in this repository cover only part of the process.
    at the paths expected by the deploy scripts and local settings. Leave schedules off.
 4. **Bring up MicroK8s.** Follow the [MicroK8s setup](ansible.md#prepare-microk8s) and
    [primary add-on checks](ansible.md#prepare-primary-add-ons). Use the [cluster overview](cluster.md) to check the version,
-   user permissions, node status and required add-ons. Verify DNS, storage, registry
-   access from both the Mac and the node, and routing through Traefik. Supply any
-   missing images.
-5. **Restore data before enabling writes.** Apply [primary placement](ansible.md#workload-placement)
-   once the registry is ready. Prepare the namespaces, services and storage.
+   user permissions, node status and required add-ons. Once the registry is ready,
+   apply [primary placement](ansible.md#workload-placement) separately to label
+   the Pi, pin the registry and restrict MetalLB announcements to the primary.
+   Repeat the preview and expect `changed=0`. Verify storage and registry access
+   from the Mac and node. Supply any missing images.
+5. **Restore data before enabling writes.** Prepare the namespaces, services and storage.
    Verify the new PVC bindings and follow each service's restore procedure. To preserve
    the original OAuth identity, restore the keys to the correct PVC and verify permissions
    without printing the keys.
 6. **Check the application before enabling scheduled tasks.** Verify database connectivity,
-   queue availability, Valkey, the website and sign-in. Only then resume scheduled jobs,
-   consumers, monitoring and downloads. Verify a new backup and review the
+   queue availability, Valkey, [LAN routing](ingress.md#verify-from-the-lan) and sign-in.
+   Only then resume scheduled jobs, consumers, monitoring and downloads.
+   Verify a new backup and review the
    [retention preview](cleanup.md#database-backups) before scheduling deletion.
 
 ## Where routine deployment assumes an existing environment

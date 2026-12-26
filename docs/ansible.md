@@ -40,9 +40,9 @@ to manage applications.
 
 - [x] Verify MariaDB volume ownership on the primary and simulate upgrade and rollback with two nodes.
 - [x] Apply [workload placement](#workload-placement) on the primary. Verify the four local disks, registry and all Tracker job templates.
-- [x] [Migrate Traefik](ingress.md) to a dedicated MetalLB address. Verify both routes and enable the Wi-Fi workaround on the primary.
-- [x] [Move local DNS](ingress.md#dns-handover-and-rollback) to the dedicated address. Verify the gateway, controller and primary resolve it.
-- [ ] Confirm clients have switched, then retire the temporary Traefik alias and recheck the sensors and monitors.
+- [x] Move [Traefik](ingress.md) to a dedicated MetalLB address and enable the Wi-Fi workaround on the primary.
+- [x] Point [local DNS](ingress.md#verify-from-the-lan) at the dedicated address. Verify the gateway, controller and primary resolve it.
+- [x] Retire the temporary Traefik alias and verify fresh sensor traffic and Uptime Kuma monitors.
 - [ ] Complete the remaining [pre-join checks](#before-admitting-the-first-worker) for networking, ingress and registry access.
 - [ ] Automate worker setup and a worker-only join. Verify that a repeat run skips the join.
 - [ ] Run the [Gotenberg test](#joining-testing-and-removing-a-worker), retire the worker and rejoin it.
@@ -133,10 +133,13 @@ ansible-playbook -i "$inventory" ansible/placement.yml -e pi_prepare_placement=p
 ansible-playbook -i "$inventory" ansible/placement.yml --check
 ```
 
-The play checks node identity, the default storage class and the existing
-hostpath bindings before labeling the primary. It patches only the registry
-Deployment managed by the MicroK8s add-on. The first patch restarts the registry.
-Repeat the preview after an add-on change. Expect `changed=0` once configured.
+The play checks node identity, the default storage class and existing hostpath
+bindings before labeling the primary. It pins the registry Deployment to the
+primary and restricts the single default MicroK8s `L2Advertisement` to nodes
+labeled `kubedev.io/primary=true`. The first registry patch restarts the
+registry. The play rejects extra pools, extra advertisements and unexpected
+advertisement settings. Repeat the preview after an add-on change. Expect
+`changed=0` once configured.
 
 | Required node label | Workloads | Who may receive it |
 |---|---|---|
@@ -220,7 +223,8 @@ Set the SSH host and user, short hostname matching the Kubernetes node, absolute
 checkout path and expected MicroK8s context. For MicroK8s setup, set
 `all.children.pi_cluster.vars.pi_registry` to the trusted LAN registry's `host:port`
 without a URL scheme. In the same group, set `pi_metallb_ip` to the single IPv4 address
-reserved for Traefik. See the [example inventory](../ansible/inventory.example.yml)
+reserved for Traefik outside DHCP and separate from all node addresses.
+See the [example inventory](../ansible/inventory.example.yml)
 for placement. Use an isolated registry for rehearsals. Verify the SSH host key separately.
 For [host maintenance](#prepare-host-maintenance), set `kubedev_repository` to the public
 GitHub HTTPS clone URL ending in `/kubedev.git` and `pi_vps_downloader` to the absolute
@@ -284,7 +288,9 @@ ansible-playbook -i "$inventory" ansible/site.yml -e pi_prepare_primary=pi_a
 
 If boot parameters change, the playbook stops before installing MicroK8s. Reboot
 manually, wait for SSH and rerun the same command. After completion, repeat the
-preview and look for a completed audit and `changed=0`. The playbook never reboots
+preview and look for a completed audit and `changed=0`. Run
+[placement](#workload-placement) separately to restrict MetalLB announcements
+and pin the registry before restoring applications. The playbook never reboots
 the Pi, deploys applications or enables new cron jobs. Keep job activation and
 retention separate. A full installation on clean media still needs a rehearsal.
 
@@ -446,15 +452,12 @@ the community repository, MetalLB and [community Traefik](https://canonical.com/
 The separate [core ingress add-on](https://canonical.com/microk8s/docs/addon-ingress) also uses Traefik
 on this release. The play stops if core ingress is active.
 
-- **Existing cluster.** Match `pi_metallb_ip` to the existing single-address range.
-  If it overlaps the node, the play reports the overlap and preserves the pool.
-  [Test a second Traefik address](ingress.md) and keep the successful trial running
-  for the [migration](ingress.md#migrate-the-existing-service). The add-on checks
-  in `primary.yml` and `site.yml` expect one pool matching the inventory.
-- **New cluster.** Reserve a free private IPv4 address on the LAN outside DHCP and node
-  addresses. Verify it on the router. Ansible checks live node addresses and competing
-  LoadBalancer Services. It cannot detect every other LAN device. The
-  [MetalLB pool](https://canonical.com/microk8s/docs/addon-metallb) will contain this one address.
+For both new and existing clusters, `primary.yml` and `site.yml` require
+a dedicated private IPv4 address outside DHCP and separate from every node.
+Check reservations and static assignments on the router. Ansible cannot detect
+all LAN devices. The single [MetalLB pool](https://canonical.com/microk8s/docs/addon-metallb)
+must match `pi_metallb_ip`. The Traefik Service must use that address without
+`spec.externalIPs` or the transition label.
 
 For [intermittent ARP failures on Wi-Fi](ingress.md#optional-wi-fi-workaround),
 set `pi_metallb_wifi_interface` only on the affected primary in the private
@@ -474,8 +477,10 @@ It never disables add-ons, replaces a PVC, edits an existing pool or deploys Tra
 If a step fails, inspect the partial state and preview again. Resolve any conflict before retrying.
 The [verification tasks](../ansible/roles/primary/tasks/verify.yml) check workload readiness,
 the storage provisioner, the registry claim and port, the ingress class and Traefik's address.
-Repeat the preview and expect `missing_addons: []` and `changed=0`. Verify LAN reachability
-and image pulls separately before [restoring applications](raspberry-pi-recovery.md#recovery-steps).
+Repeat the preview and expect `missing_addons: []` and `changed=0`. Run
+[placement](#workload-placement) and verify image pulls before
+[restoring applications](raspberry-pi-recovery.md#recovery-steps). Check
+[DNS and HTTP from the LAN](ingress.md#verify-from-the-lan) once Tracker is ready.
 
 ### Prepare host maintenance
 
@@ -605,12 +610,9 @@ cause an automatic drain, reset or deletion.
    with the default `microk8s-hostpath` class. Do not rely on a post-join cordon to
    prevent the first scheduling decision.
 3. **Check the network and ingress address.** Use distinct stable node addresses and
-   a dedicated, reserved MetalLB address outside DHCP and node addresses. If the current
-   pool overlaps a host address, [test the candidate from the LAN](ingress.md)
-   and [migrate Traefik](ingress.md#migrate-the-existing-service). Move DNS and
-   retire the temporary node address on the Service before expanding.
-   Check all [L2 advertisements](https://metallb.io/configuration/_advanced_l2_configuration/)
-   and which nodes can announce the service. Test LAN reachability, especially on
+   a dedicated MetalLB address outside DHCP. Verify that only the primary can
+   [announce the address](https://metallb.io/configuration/_advanced_l2_configuration/).
+   [Check DNS and HTTP from the LAN](ingress.md#verify-from-the-lan), especially on
    [Wi-Fi](https://metallb.io/troubleshooting/). Review [NodePort exposure](https://kubernetes.io/docs/concepts/services-networking/service/#type-nodeport)
    on the new host, including database, monitoring and administrative services.
 4. **Verify the network path and registry.** Check the active [MicroK8s ports](https://canonical.com/microk8s/docs/ports)

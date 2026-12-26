@@ -12,10 +12,10 @@
       - "('registry' in pi_enabled_addons) == (pi_registry_claim != '')"
       - "('traefik' in pi_enabled_addons) == (pi_traefik_class != '')"
       - pi_pool_ranges == ([pi_metallb_ip ~ '-' ~ pi_metallb_ip] if 'metallb' in pi_enabled_addons else [])
-      - "'metallb' in pi_enabled_addons or pi_metallb_ip not in pi_node_ips"
+      - pi_metallb_ip not in pi_node_ips
       - "not pi_other_balancers or ('metallb' in pi_enabled_addons and 'traefik' in pi_enabled_addons)"
     quiet: true
-    fail_msg: Check existing claims, ingress classes, LoadBalancer services and pools. Reserve a separate address for new MetalLB installations.
+    fail_msg: Check existing claims, ingress classes, LoadBalancer services and pools. MetalLB requires a dedicated address outside the node addresses.
 
 - name: Plan only missing add-ons, preserving installation order
   ansible.builtin.set_fact:
@@ -25,9 +25,6 @@
   ansible.builtin.debug:
     msg:
       missing_addons: "{{ pi_pending_addons }}"
-      ingress: >-
-        {{ 'Existing pool shares a node address. Reserve a separate address before adding workers.'
-           if pi_metallb_ip in pi_node_ips else 'Ingress address is separate from node addresses.' }}
   changed_when: ansible_check_mode and pi_pending_addons | length > 0
 
 - name: Enable missing add-ons one at a time

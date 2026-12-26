@@ -35,9 +35,10 @@ git rev-parse --short HEAD
 
 MetalLB assigns its pool's single dedicated address to Traefik. Only the
 primary announces it. The standalone DNS record for Tracker points to this
-address. During the [DNS transition](ingress.md#dns-handover-and-rollback)
-the same Service also accepts requests on the original node address. SSH,
-the registry and existing NodePort clients continue using the node address.
+address. The temporary node alias has been removed. SSH, the registry and
+existing NodePort clients such as Uptime Kuma continue using the node address.
+See the [ingress guide](ingress.md) for recovery and LAN checks.
+
 The [Ingress](../ingress/my-portfolio-tracker-nginx-ingress.yaml) routes requests
 for the Tracker hostname to Nginx through `nginx-service:80`.
 Nginx forwards PHP requests to `php-service:9000`. The `my-portfolio-tracker`
@@ -59,8 +60,9 @@ that depend on it.
 
 ## Workload placement
 
-The [primary placement play](ansible.md#workload-placement) labels the Pi and
-pins the registry add-on. MariaDB, RabbitMQ, Uptime Kuma, Valkey and the registry
+The [primary placement play](ansible.md#workload-placement) labels the Pi,
+restricts MetalLB announcements to the primary and pins the registry add-on.
+MariaDB, RabbitMQ, Uptime Kuma, Valkey and the registry
 require `kubedev.io/primary=true`. Tracker web, Morris and the job templates
 require `kubedev.io/tracker-nfs=true`. Only the primary currently has either label.
 

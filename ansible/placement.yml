@@ -2,13 +2,18 @@
 - name: Validate the inventory before connecting
   ansible.builtin.import_playbook: validate.yml
 
-- name: Pin the local registry and label the primary before deploying application manifests
+- name: Label the primary and pin the registry and MetalLB announcements
   hosts: primary
   gather_facts: false
   become: false
   vars:
     microk8s: /snap/bin/microk8s
     kubectl: ["{{ microk8s }}", kubectl, "--context={{ k8s_context }}", --request-timeout=15s]
+    primary_announcement:
+      nodeSelectors:
+        - matchLabels:
+            kubedev.io/primary: "true"
+    advertisement: "{{ (pi_advertisements.stdout | from_json)['items'] | first }}"
   pre_tasks:
     - name: Require a preview or an explicit primary alias
       ansible.builtin.assert:
@@ -19,6 +24,9 @@
 
     - name: Confirm the host identity
       ansible.builtin.import_tasks: tasks/identity.yml
+
+    - name: Verify the registry and dedicated IP settings
+      ansible.builtin.import_tasks: tasks/addon_settings.yml
 
     - name: Verify the context, namespace, Ready condition and node IP
       ansible.builtin.import_tasks: tasks/cluster_identity.yml
@@ -36,6 +44,23 @@
       changed_when: true
       check_mode: false
       no_log: true
+
+    - name: Restrict the default MetalLB advertisement after labeling the primary
+      vars:
+        patch:
+          metadata:
+            uid: "{{ advertisement.metadata.uid }}"
+            resourceVersion: "{{ advertisement.metadata.resourceVersion }}"
+          spec: "{{ primary_announcement }}"
+      ansible.builtin.command:
+        argv: >-
+          {{ kubectl + ['-n', 'metallb-system', 'patch', 'l2advertisement.metallb.io/default-advertise-all-pools',
+                        '--type=merge', '--patch-file=/dev/stdin']
+             + (['--dry-run=server'] if ansible_check_mode else []) }}
+        stdin: "{{ patch | to_json }}"
+      when: not advertisement.spec | default({})
+      changed_when: true
+      check_mode: false
 
     - name: Pin the MicroK8s registry without reapplying add-on resources
       vars:
@@ -59,12 +84,14 @@
       changed_when: false
       when: not ansible_check_mode
 
-    - name: Verify the labels, registry and local bindings after applying
+    - name: Verify the labels, announcement, registry and local bindings after applying
       ansible.builtin.include_tasks: tasks/placement_check.yml
       when: not ansible_check_mode
 
     - name: Require completed placement after applying
       ansible.builtin.assert:
-        that: pi_placement.stdout_lines == []
+        that:
+          - pi_placement.stdout_lines == []
+          - advertisement.spec == primary_announcement
         quiet: true
       when: not ansible_check_mode

@@ -5,8 +5,32 @@
     validator: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../scripts/hostpath.py') }}"
     check_script: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../scripts/check-placement.py') }}"
   ansible.builtin.command:
-    argv: ["{{ ansible_python_interpreter }}", -IB, "-", prepare, --context, "{{ k8s_context }}", --microk8s, "{{ microk8s }}"]
+    argv: ["{{ ansible_python_interpreter }}", -IB, "-", prepare, --context, "{{ k8s_context }}", --microk8s, "{{ microk8s }}",
+           --metallb-ip, "{{ pi_metallb_ip }}"]
     stdin: "{{ check_script | replace('from hostpath import validate_hostpath', validator) }}"
   register: pi_placement
   changed_when: false
   check_mode: false
+
+- name: Verify the pool and Service before restricting announcements
+  ansible.builtin.import_tasks: traefik.yml
+
+- name: Read all MetalLB layer 2 advertisements
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['get', 'l2advertisements.metallb.io', '-A', '-o', 'json'] }}"
+  register: pi_advertisements
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Preserve custom advertisements and stop on ambiguous ownership
+  ansible.builtin.assert:
+    that:
+      - (pi_advertisements.stdout | from_json)['items'] | length == 1
+      - advertisement.metadata.namespace == 'metallb-system'
+      - advertisement.metadata.name == 'default-advertise-all-pools'
+      - advertisement.metadata.deletionTimestamp is undefined
+      - not advertisement.metadata.ownerReferences | default([])
+      - advertisement.spec | default({}) in [{}, primary_announcement]
+    quiet: true
+    fail_msg: Expected only the default MicroK8s advertisement, unrestricted or already pinned to the primary.

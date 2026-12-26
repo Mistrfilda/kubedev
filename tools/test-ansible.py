@@ -56,8 +56,7 @@ class AnsibleTests(unittest.TestCase):
     def test_public_example(self):
         self.check_playbook(EXAMPLE)
         for playbook in ("audit.yml", "bootstrap.yml", "apt.yml", "microk8s.yml", "primary.yml", "maintenance.yml",
-                         "site.yml", "nfs.yml", "placement.yml", "ingress.yml", "ingress-migrate.yml",
-                         "ingress-wifi.yml"):
+                         "site.yml", "nfs.yml", "placement.yml", "ingress-wifi.yml"):
             with self.subTest(playbook=playbook):
                 self.check_playbook(EXAMPLE, playbook, "--syntax-check")
 
@@ -108,59 +107,6 @@ class AnsibleTests(unittest.TestCase):
         for flags in (["--check"], ["-e", "pi_prepare_nfs=pi_a"], ["-e", "pi_test_nfs=pi_a"],
                       ["-e", "pi_prepare_oauth_nfs=pi_a"]):
             self.check_playbook(EXAMPLE, "nfs.yml", *flags, reason="Use the private inventory")
-
-    def test_ingress_guards(self):
-        candidate = "pi_ingress_candidate=10.10.1.51"
-        hostname = "pi_tracker_hostname=tracker.example.invalid"
-        valid = f"{candidate} {hostname}"
-        for flags, settings in (
-            ([], valid),
-            ([], f"{valid} pi_prepare_ingress=pi_b"),
-            (["--check"], hostname),
-            (["--check"], candidate),
-            (["--check"], f"{valid} pi_ingress_state=replace"),
-            (["--check"], f"{valid} ansible_host=10.10.1.51"),
-            (["--check"], f"{hostname} pi_ingress_candidate=10.10.1.50"),
-            (["--check"], f"{hostname} pi_ingress_candidate=10.10.1.256"),
-            (["--check"], f"{hostname} pi_ingress_candidate=192.0.2.51"),
-            (["--check"], f"{candidate} pi_tracker_hostname=http://tracker.example.invalid"),
-        ):
-            with self.subTest(flags=flags, settings=settings):
-                self.check_playbook(EXAMPLE, "ingress.yml", *flags, "-e", f"pi_metallb_ip=10.10.1.50 {settings}",
-                                    reason="Check the ingress candidate")
-        for flags in (["--check"], ["-e", "pi_prepare_ingress=pi_a"],
-                      ["-e", "pi_prepare_ingress=pi_a pi_ingress_state=absent"]):
-            with self.subTest(flags=flags):
-                self.check_playbook(EXAMPLE, "ingress.yml", *flags, "-e", f"pi_metallb_ip=10.10.1.50 {valid}",
-                                    reason="Use the private inventory")
-
-    def test_ingress_migration_guards(self):
-        playbook = "ingress-migrate.yml"
-        candidate = "pi_ingress_candidate=10.10.1.51"
-        hostname = "pi_tracker_hostname=tracker.example.invalid"
-        valid = f"{candidate} {hostname}"
-        apply = "pi_migrate_ingress=pi_a"
-        for flags, settings in (
-            ([], valid),
-            ([], f"{valid} pi_migrate_ingress=pi_b"),
-            ([], f"{valid} {apply} pi_prepare_ingress=pi_a"),
-            ([], f"{valid} {apply} pi_ingress_state=absent"),
-            (["--check"], f"{valid} pi_ingress_state=present"),
-            (["--check"], hostname),
-            (["--check"], candidate),
-            (["--check"], f"{valid} ansible_host=10.10.1.51"),
-            (["--check"], f"{hostname} pi_ingress_candidate=192.0.2.51"),
-            (["--check"], f"{candidate} pi_tracker_hostname=http://tracker.example.invalid"),
-        ):
-            with self.subTest(flags=flags, settings=settings):
-                self.check_playbook(EXAMPLE, playbook, *flags, "-e", f"pi_metallb_ip=10.10.1.50 {settings}",
-                                    reason="Check the ingress candidate")
-        # A repeat run after inventory synchronization must also reach the identity check.
-        for current in ("10.10.1.50", "10.10.1.51"):
-            for flags in (["--check"], ["-e", apply]):
-                with self.subTest(current=current, flags=flags):
-                    self.check_playbook(EXAMPLE, playbook, *flags, "-e", f"pi_metallb_ip={current} {valid}",
-                                        reason="Use the private inventory")
 
     def test_ingress_wifi_guards(self):
         playbook = "ingress-wifi.yml"
@@ -812,6 +758,9 @@ else:
         existing = {"pi_traefik_class": "ingressclass/traefik"}
         self.check_playbook("localhost,", playbook, "-e", json.dumps(existing), reject=True)
         existing["pi_pool_ranges"] = ["192.0.2.50-192.0.2.50"]
+        collision = dict(existing, pi_node_ips=["192.0.2.1", "192.0.2.50"])
+        self.check_playbook("localhost,", playbook, "-e", json.dumps(collision), reject=True)
+        self.assertEqual(enabled, calls.read_text().splitlines())
         repeat = self.check_playbook("localhost,", playbook, "-e", json.dumps(existing))
         self.assertIn("changed=0", repeat)
         self.assertEqual(enabled, calls.read_text().splitlines())
@@ -823,6 +772,97 @@ else:
             "dns", "hostpath-storage", "helm3", "metrics-server", "dashboard", "registry",
             "community", "metallb:192.0.2.50-192.0.2.50", "traefik",
         ])
+
+    def test_metallb_placement(self):
+        # Exercise the actual placement play with a local node and a simulated Kubernetes API.
+        root = self.directory / "ansible"
+        tasks = root / "tasks"
+        tasks.mkdir(parents=True)
+        for path in ("validate.yml", "placement.yml", "tasks/addon_settings.yml",
+                     "tasks/placement_check.yml", "tasks/traefik.yml"):
+            shutil.copyfile(ANSIBLE / path, root / path)
+        for check in ("identity", "cluster_identity"):
+            (tasks / f"{check}.yml").write_text("[]")
+        scripts = self.directory / "scripts"
+        scripts.mkdir()
+        (scripts / "hostpath.py").write_text("# simulated")
+        (scripts / "check-placement.py").write_text(
+            f"from pathlib import Path\nif not Path({str(root / 'label')!r}).exists(): print('label-primary')\n")
+        fake = root / "microk8s"
+        fake.write_text(f"#!{sys.executable}\n" + """
+from pathlib import Path
+import json, sys
+root = Path(__file__).parent
+state = json.loads((root / 'state').read_text())
+args = sys.argv[1:]
+preview = '--dry-run=server' in args
+if 'get' in args:
+    resource = args[args.index('get') + 1]
+    assert '-A' in args if resource != 'service/traefik' else 'traefik' in args
+    print(json.dumps(state[resource]))
+elif 'label' in args or 'patch' in args:
+    action = 'patch' if 'patch' in args else 'label'
+    with (root / 'calls').open('a') as log:
+        print(action, 'preview' if preview else 'apply', file=log)
+    if action == 'label':
+        assert 'kubedev.io/primary=true' in args
+        if not preview: (root / 'label').touch()
+    else:
+        assert preview or (root / 'label').exists()
+        assert 'metallb-system' in args and 'l2advertisement.metallb.io/default-advertise-all-pools' in args
+        assert '--type=merge' in args and '--patch-file=/dev/stdin' in args
+        patch = json.load(sys.stdin)
+        assert patch == {'metadata': {'uid': 'original', 'resourceVersion': '7'},
+                         'spec': {'nodeSelectors': [{'matchLabels': {'kubedev.io/primary': 'true'}}]}}
+        if not preview:
+            state['l2advertisements.metallb.io']['items'][0]['spec'] = patch['spec']
+            (root / 'state').write_text(json.dumps(state))
+elif 'rollout' not in args:
+    sys.exit(1)
+""")
+        fake.chmod(0o700)
+        address = "10.10.1.50"
+        pool = {"metadata": {"namespace": "metallb-system", "name": "default-addresspool"},
+                "spec": {"addresses": [f"{address}-{address}"]}}
+        service = {"metadata": {}, "spec": {"type": "LoadBalancer"},
+                   "status": {"loadBalancer": {"ingress": [{"ip": address}]}}}
+        ad = {"metadata": {"namespace": "metallb-system", "name": "default-advertise-all-pools",
+                           "uid": "original", "resourceVersion": "7"}}
+        state = {"ipaddresspools.metallb.io": {"items": [pool]}, "service/traefik": service,
+                 "l2advertisements.metallb.io": {"items": [ad]}}
+        settings = {"ansible_connection": "local", "ansible_python_interpreter": sys.executable,
+                    "microk8s": str(fake), "pi_metallb_ip": address, "pi_prepare_placement": "pi_a"}
+        calls = root / "calls"
+
+        def run(*options, reason=None):
+            return self.check_playbook(EXAMPLE, root / "placement.yml", *options,
+                                       "-e", json.dumps(settings), reason=reason)
+
+        for key, bad, reason in [
+            ("l2advertisements.metallb.io", {"items": [ad, ad]}, "Expected only the default"),
+            ("l2advertisements.metallb.io", {"items": [ad | {"spec": {"interfaces": ["eth0"]}}]},
+             "Expected only the default"),
+            ("ipaddresspools.metallb.io", {"items": [pool, pool]}, "Check the MetalLB pool"),
+            ("service/traefik", service | {"spec": service["spec"] | {"externalIPs": ["10.10.1.1"]}},
+             "Inspect the Traefik Service"),
+            ("service/traefik", service | {"metadata": {"labels": {"kubedev.io/ingress-transition": address}}},
+             "Inspect the Traefik Service"),
+        ]:
+            with self.subTest(resource=key, bad=bad):
+                (root / "state").write_text(json.dumps(state | {key: bad}))
+                run(reason=reason)
+                self.assertFalse(calls.exists())
+        (root / "state").write_text(json.dumps(state))
+        run("--check")
+        self.assertEqual(calls.read_text().splitlines(), ["label preview", "patch preview"])
+        self.assertFalse((root / "label").exists())
+        self.assertEqual(json.loads((root / "state").read_text()), state)
+        calls.unlink()
+        run()
+        self.assertEqual(calls.read_text().splitlines(), ["label apply", "patch apply"])
+        calls.unlink()
+        self.assertRegex(run("--check"), r"pi_a\s+:.*changed=0")
+        self.assertFalse(calls.exists())
 
     def test_cluster_topology(self):
         first = dict(node("node-a"), kubedev_checkout="/srv/kubedev", k8s_context="microk8s")

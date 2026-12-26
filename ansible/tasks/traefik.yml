@@ -1,0 +1,47 @@
+---
+- name: Read MetalLB pools across all namespaces
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['get', 'ipaddresspools.metallb.io', '-A', '-o', 'json'] }}"
+  register: pi_address_pools
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Require only the MicroK8s pool with the dedicated address
+  vars:
+    pools: "{{ (pi_address_pools.stdout | from_json)['items'] }}"
+  ansible.builtin.assert:
+    that:
+      - pools | length == 1
+      - pools[0].metadata.namespace == 'metallb-system'
+      - pools[0].metadata.name == 'default-addresspool'
+      - pools[0].metadata.deletionTimestamp is undefined
+      - pools[0].spec.addresses == [pi_metallb_ip ~ '-' ~ pi_metallb_ip]
+    fail_msg: Check the MetalLB pool against the private inventory.
+    quiet: true
+
+- name: Wait for Traefik to receive the dedicated address
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['-n', 'traefik', 'get', 'service/traefik', '-o', 'json'] }}"
+  register: pi_traefik
+  until: >-
+    pi_traefik.rc == 0 and
+    (pi_traefik.stdout | from_json).status.loadBalancer.ingress | default([]) | map(attribute='ip') | list == [pi_metallb_ip]
+  retries: "{{ 0 if ansible_check_mode else 12 }}"
+  delay: 5
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Reject stale aliases and conflicting Traefik address overrides
+  vars:
+    service: "{{ pi_traefik.stdout | from_json }}"
+  ansible.builtin.assert:
+    that:
+      - service.metadata.deletionTimestamp is undefined
+      - service.spec.type == 'LoadBalancer'
+      - service.spec.loadBalancerIP | default(pi_metallb_ip) == pi_metallb_ip
+      - not service.spec.externalIPs | default([])
+      - "'kubedev.io/ingress-transition' not in service.metadata.labels | default({})"
+    quiet: true
+    fail_msg: Inspect the Traefik Service and its address overrides before continuing.

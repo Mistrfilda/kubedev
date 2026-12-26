@@ -38,7 +38,7 @@ ansible-playbook -i "$inventory" ansible/microk8s.yml --check
 # On a Ready primary, list missing add-ons and verify the active ones
 ansible-playbook -i "$inventory" ansible/primary.yml --check
 
-# After registry setup, preview primary labels, hostpath checks and registry placement
+# After registry setup, preview placement and MetalLB announcements
 ansible-playbook -i "$inventory" ansible/placement.yml --check
 
 # Preview the checkout and private downloader and check the three host cron jobs
@@ -57,13 +57,10 @@ The [NFS play](../docs/nfs.md) targets the single-node cluster. Base installatio
 the one-off read/write test and the [read-only OAuth export](../docs/nfs.md#prepare-the-oauth-export)
 have separate opt-ins. The play never copies OAuth keys.
 
-Use the [parallel Traefik test](../docs/ingress.md) to check a second LAN address
-without changing DNS. Keep a successful trial running for the
-[Service migration](../docs/ingress.md#migrate-the-existing-service). Pause
-`site.yml` and `primary.yml` until one pool matches the private inventory again.
-If the MetalLB address becomes unreachable over Wi-Fi, see the
-[optional Wi-Fi workaround](../docs/ingress.md#optional-wi-fi-workaround)
-and its rollback instructions.
+Reserve a dedicated `pi_metallb_ip` outside DHCP and all node addresses.
+`placement.yml` restricts the default MetalLB announcement to the labeled
+primary. Repeat its preview and expect `changed=0`. See the [ingress guide](../docs/ingress.md)
+for LAN checks and the optional Wi-Fi workaround.
 
 ## Debian package updates
 

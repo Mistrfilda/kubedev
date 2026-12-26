@@ -18,13 +18,18 @@ CLAIMS = {
 }
 
 
-def check_node(nodes, host, prepare):
+def check_node(nodes, host, prepare, metallb_ip=None):
     local = [n for n in nodes if n["metadata"]["name"] == host]
     if len(local) != 1:
         raise ValueError("Expected one local Kubernetes node.")
     current = local[0]
     meta = current["metadata"]
     labels = meta["labels"]
+    if prepare and "node.kubernetes.io/exclude-from-external-load-balancers" in labels:
+        raise ValueError("The primary is excluded from external load balancers.")
+    if metallb_ip and any(a["address"] == metallb_ip for n in nodes
+                          for a in n["status"]["addresses"] if a["type"] == "InternalIP"):
+        raise ValueError("The MetalLB address belongs to a node.")
     if (labels.get("kubernetes.io/hostname") != host or meta.get("deletionTimestamp")
             or current["spec"].get("unschedulable")
             or not any(c["type"] == "Ready" and c["status"] == "True" for c in current["status"]["conditions"])):
@@ -83,6 +88,7 @@ def main():
     parser.add_argument("target", choices=["prepare", "tracker", "morris", "valkey", "rabbitmq", "uptime-kuma"])
     parser.add_argument("--context", default="microk8s")
     parser.add_argument("--microk8s", default="microk8s")
+    parser.add_argument("--metallb-ip")
     args = parser.parse_args()
     base = [args.microk8s, "kubectl"]
 
@@ -101,7 +107,7 @@ def main():
         raise ValueError("Unexpected Kubernetes context or namespace.")
     host = subprocess.check_output(["hostname", "-s"], text=True).strip()
     prepare = args.target == "prepare"
-    labels = check_node(get("nodes")["items"], host, prepare)
+    labels = check_node(get("nodes")["items"], host, prepare, args.metallb_ip)
     if args.target in ("tracker", "morris") and labels.get(TRACKER) != "true":
         raise ValueError("No verified Tracker NFS node. Check ansible/placement.yml.")
     if prepare or args.target in CLAIMS:

@@ -49,21 +49,6 @@
   changed_when: false
   check_mode: false
 
-- name: Verify the MetalLB pool and the address assigned to the Traefik LoadBalancer
-  ansible.builtin.command:
-    argv: "{{ kubectl + ['get'] + item.resource + ['-o', 'jsonpath=' ~ item.fields] }}"
-  loop:
-    - resource: [ipaddresspools.metallb.io, -n, metallb-system]
-      fields: '{.items[*].spec.addresses[*]}'
-      expected: "{{ pi_metallb_ip }}-{{ pi_metallb_ip }}"
-    - resource: [service, traefik, -n, traefik]
-      fields: '{.spec.type}/{.status.loadBalancer.ingress[*].ip}'
-      expected: "LoadBalancer/{{ pi_metallb_ip }}"
+- name: Verify the dedicated Traefik address
+  ansible.builtin.import_tasks: "{{ playbook_dir }}/tasks/traefik.yml"
   when: "'metallb' in pi_enabled_addons and 'traefik' in pi_enabled_addons"
-  register: pi_network
-  until: pi_network.rc == 0 and pi_network.stdout == item.expected
-  retries: "{{ 0 if ansible_check_mode else 12 }}"
-  delay: 5
-  changed_when: false
-  check_mode: false
-  no_log: true

@@ -82,6 +82,18 @@ class GuardChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.guard.check_class([storage | change])
 
+    def test_primary_must_be_eligible_to_announce_a_separate_address(self):
+        primary, worker = self.node("a"), self.node("b")
+        for node, ip in [(primary, "192.0.2.1"), (worker, "192.0.2.2")]:
+            node["status"]["addresses"] = [{"type": "InternalIP", "address": ip}]
+        for address in ("192.0.2.1", "192.0.2.2"):
+            with self.assertRaisesRegex(ValueError, "belongs to a node"):
+                self.guard.check_node([primary, worker], "a", True, address)
+        self.guard.check_node([primary, worker], "a", True, "192.0.2.3")
+        primary["metadata"]["labels"]["node.kubernetes.io/exclude-from-external-load-balancers"] = ""
+        with self.assertRaisesRegex(ValueError, "excluded"):
+            self.guard.check_node([primary, worker], "a", True, "192.0.2.3")
+
     def test_missing_and_pending_claims_only_for_new_installs(self):
         pending = {"status": {"phase": "Pending"}, "metadata": {},
                    "spec": {"storageClassName": "microk8s-hostpath"}}
