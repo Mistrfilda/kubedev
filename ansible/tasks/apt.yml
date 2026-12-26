@@ -1,0 +1,53 @@
+---
+# Plain apt-get upgrade keeps packages back if they need new dependencies.
+# Suppress raw APT output because it may contain private repository URLs.
+- name: Manage Debian packages with apt-get
+  become: "{{ not ansible_check_mode }}"
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+    LC_ALL: C
+  vars:
+    pi_apt_packages: >-
+      {{ pi_apt_plan.stdout | regex_findall('(?m)^(?:Inst|Conf) ([a-z0-9][a-z0-9.+:-]*) ') | unique | list }}
+  block:
+    - name: Refresh package indexes and stop if any source fails
+      ansible.builtin.command:
+        argv: [apt-get, --error-on=any, update]
+      register: pi_apt_update
+      changed_when: "pi_apt_update.stdout is search('(?m)^Get:')"
+      no_log: true
+      when: not ansible_check_mode
+
+    - name: Simulate the upgrade using the indexes currently on disk
+      ansible.builtin.command:
+        argv: [apt-get, --simulate, --no-remove, upgrade]
+      check_mode: false
+      register: pi_apt_plan
+      changed_when: ansible_check_mode and pi_apt_packages | length > 0
+      no_log: true
+
+    - name: Report only the package names and the source of the preview
+      ansible.builtin.debug:
+        msg:
+          indexes: "{{ 'Cached on the Pi, possibly stale' if ansible_check_mode else 'Refreshed' }}"
+          pending_packages: "{{ pi_apt_packages }}"
+
+    - name: Upgrade installed packages and keep locally modified configuration files
+      ansible.builtin.command:
+        argv: [apt-get, --yes, --no-remove, -o, 'Dpkg::Options::=--force-confold', upgrade]
+      no_log: true
+      when:
+        - not ansible_check_mode and pi_upgrade_packages is defined
+        - pi_apt_packages | length > 0
+
+- name: Check for the system reboot marker
+  ansible.builtin.stat:
+    path: /run/reboot-required
+    get_checksum: false
+    get_mime: false
+  register: pi_reboot
+
+- name: Report a requested reboot without restarting the Pi
+  ansible.builtin.debug:
+    msg: The system requests a reboot. Schedule it separately and verify the node afterwards.
+  when: pi_reboot.stat.exists

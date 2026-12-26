@@ -140,8 +140,9 @@ ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "${PI_USER:?}@${PI_IP:?}" '
 
 Expect the intended short hostname, `arm64` and the success message. If Python or
 its APT bindings are missing, install `python3` and `python3-apt` on the new OS.
-Refresh the package indexes with `sudo apt-get update` before the first base preview.
 Repeat the check, then [prepare the private inventory](#inventory-and-ownership).
+Before the first base preview, refresh package indexes with
+[Ansible](#update-debian-packages) or `sudo apt-get update` on the Pi.
 The SSH check also works on a future worker. Worker provisioning is still planned.
 
 ## Inventory and ownership
@@ -251,6 +252,46 @@ cgroups v2 and the Pi's VFAT partition mounted at `/boot/firmware`.
 ```bash
 ansible-playbook -i "$inventory" ansible/bootstrap.yml --check
 ```
+
+### Update Debian packages
+
+Use the standalone [APT play](../ansible/apt.yml) for routine OS updates on the
+primary. It checks the inventory and Pi identity. It works independently of
+MicroK8s, the checkout on the Pi and `site.yml`. Run from the Mac with the
+[private inventory](#run-from-the-mac). Substitute the primary alias for `pi_a`
+and add `--ask-become-pass` if sudo requires a password.
+
+**Preview only.** This runs an unprivileged simulation using existing indexes.
+The list in `pending_packages` may be stale. In this preview, `changed=1` means
+APT has work pending. The play installs nothing.
+
+```bash
+ansible-playbook -i "$inventory" ansible/apt.yml --check
+```
+
+**Refresh and preview.** This runs `apt-get update` and simulates the upgrade
+using the refreshed indexes. Only the indexes change. A failed refresh stops the play.
+
+```bash
+ansible-playbook -i "$inventory" ansible/apt.yml -e pi_update_cache=pi_a
+```
+
+**Refresh and upgrade.** Use a maintenance window. This repeats the refresh,
+so available versions may have changed since the preview. If APT reports pending
+work, the play runs [`apt-get upgrade`](https://manpages.debian.org/trixie/apt/apt-get.8.en.html)
+noninteractively and [keeps locally modified dpkg configuration files](https://manpages.debian.org/trixie/dpkg/dpkg.1.en.html).
+APT holds back upgrades requiring new packages or removals. Package scripts may
+restart services, including SSH.
+
+```bash
+ansible-playbook -i "$inventory" ansible/apt.yml -e pi_upgrade_packages=pi_a
+```
+
+The play never runs `dist-upgrade`, `autoremove`, a Snap refresh or a reboot.
+It reports an existing `/run/reboot-required` marker. On a running cluster, check
+the [audit](#check-individual-stages) before and after maintenance and verify
+affected services. If SSH drops, inspect package state before retrying.
+Handle [MicroK8s updates](k8s-update.md) separately.
 
 ### Apply base settings
 

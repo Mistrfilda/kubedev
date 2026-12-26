@@ -1,0 +1,25 @@
+---
+- name: Validate the inventory before connecting
+  ansible.builtin.import_playbook: validate.yml
+
+- name: Maintain Debian packages on the primary Pi
+  hosts: primary
+  gather_facts: false
+  become: false
+  pre_tasks:
+    - name: Require a preview or a single APT operation for this primary
+      vars:
+        targets: "{{ [pi_update_cache, pi_upgrade_packages] | select('defined') | list }}"
+      ansible.builtin.assert:
+        that:
+          - targets == [inventory_hostname] or (ansible_check_mode and targets == [])
+          - pi_prepare_primary is undefined
+        fail_msg: Preview with --check and select either pi_update_cache or pi_upgrade_packages with the primary alias.
+        quiet: true
+
+    - name: Confirm the host identity
+      ansible.builtin.import_tasks: tasks/identity.yml
+
+  tasks:
+    - name: Handle APT updates separately from provisioning
+      ansible.builtin.import_tasks: tasks/apt.yml

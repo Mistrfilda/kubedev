@@ -46,6 +46,23 @@ Run the standalone audit once the checkout and MicroK8s are in place. Keep the
 [private downloader](../docs/ansible.md#prepare-host-maintenance) outside Git and link
 it into `ansible/private-scripts/`. A missing local copy leaves the remote file alone.
 
+## Debian package updates
+
+Run [APT maintenance](../docs/ansible.md#update-debian-packages) separately from `site.yml`.
+Preview using cached indexes, or refresh them and preview without installing packages.
+
+```bash
+ansible-playbook -i "$inventory" ansible/apt.yml --check
+ansible-playbook -i "$inventory" ansible/apt.yml -e pi_update_cache=pi_a
+```
+
+To refresh and upgrade installed packages in a maintenance window, run the following
+command. Services may restart. The playbook leaves reboots to the operator.
+
+```bash
+ansible-playbook -i "$inventory" ansible/apt.yml -e pi_upgrade_packages=pi_a
+```
+
 ## Reading the play recap
 
 ```text

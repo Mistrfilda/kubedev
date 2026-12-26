@@ -2,6 +2,9 @@
 
 ## Update system packages
 
+From the Mac, use the [standalone Ansible APT play](ansible.md#update-debian-packages)
+for a preview, index refresh or upgrade. To update manually on the Pi, run
+
 ```shell
 sudo apt-get update
 sudo apt-get upgrade

@@ -54,7 +54,7 @@ class AnsibleTests(unittest.TestCase):
 
     def test_public_example(self):
         self.check_playbook(EXAMPLE)
-        for playbook in ("audit.yml", "bootstrap.yml", "microk8s.yml", "primary.yml", "maintenance.yml", "site.yml"):
+        for playbook in ("audit.yml", "bootstrap.yml", "apt.yml", "microk8s.yml", "primary.yml", "maintenance.yml", "site.yml"):
             with self.subTest(playbook=playbook):
                 self.check_playbook(EXAMPLE, playbook, "--syntax-check")
 
@@ -84,8 +84,19 @@ class AnsibleTests(unittest.TestCase):
             self.check_playbook(EXAMPLE, "maintenance.yml", "--check", "-e", f"pi_vps_downloader={bad}",
                                 reason="Check the GitHub clone URL")
 
+    def test_apt_guards(self):
+        for flags in ("", "pi_update_cache=pi_b", "pi_upgrade_packages=pi_b",
+                      "pi_update_cache=pi_a pi_upgrade_packages=pi_a"):
+            with self.subTest(flags=flags):
+                self.check_playbook(EXAMPLE, "apt.yml", *(["-e", flags] if flags else []),
+                                    reason="Preview with --check")
+        for flags in ("", "pi_update_cache=pi_a", "pi_upgrade_packages=pi_a"):
+            self.check_playbook(EXAMPLE, "apt.yml", *(["-e", flags] if flags else ["--check"]),
+                                reason="Use the private inventory")
+
     def test_site_guards(self):
         for flags in ("", "pi_prepare_primary=pi_b", "pi_prepare_primary=pi_a pi_install_packages=pi_a",
+                      "pi_prepare_primary=pi_a pi_update_cache=pi_a", "pi_prepare_primary=pi_a pi_upgrade_packages=pi_a",
                       "pi_prepare_primary=pi_a pi_enable_jobs=pi_a", "pi_prepare_primary=pi_a pi_enable_retention=pi_a"):
             with self.subTest(flags=flags):
                 self.check_playbook(EXAMPLE, "site.yml", *(["-e", flags] if flags else []),
@@ -285,6 +296,50 @@ else:
         jobs.write_text(duplicate)
         self.check_playbook("localhost,", playbook, reject=True)
         self.assertEqual(jobs.read_text(), duplicate)
+
+    def test_apt(self):
+        # Only the simulated apt-get is on the task PATH. No sudo or system package manager.
+        apt = self.directory / "apt-get"
+        apt.write_text("""#!/bin/sh
+echo "$*" >> "$PATH/calls"
+case "$*" in
+    *update) [ ! -f "$PATH/fail" ] || exit 100 ;;
+    *--simulate*)
+        if [ ! -f "$PATH/current" ]; then
+            echo 'Inst curl [1] (2 private-source.invalid:stable [arm64])'
+            echo 'Conf curl (2 Debian:stable [arm64])'
+        fi ;;
+    *upgrade) echo 'Setting up curl (2) ...' ;;
+    *) exit 1 ;;
+esac
+""")
+        apt.chmod(0o700)
+        playbook = self.local_tasks(ANSIBLE / "tasks/apt.yml", environment={"PATH": str(self.directory)})
+        calls = self.directory / "calls"
+
+        def verify(expected, *options, reject=False):
+            calls.write_text("")
+            output = self.check_playbook("localhost,", playbook, *options, reject=reject)
+            self.assertNotIn("private-source.invalid", output)
+            self.assertEqual(calls.read_text().splitlines(), expected)
+            return output
+
+        update = "--error-on=any update"
+        simulate = "--simulate --no-remove upgrade"
+        upgrade = "--yes --no-remove -o Dpkg::Options::=--force-confold upgrade"
+        apply = ("-e", "pi_upgrade_packages=localhost")
+        preview = verify([simulate], "--check")
+        self.assertIn("changed=1", preview)
+        self.assertIn("curl", preview)
+        verify([simulate], "--check", *apply)
+        verify([update, simulate], "-e", "pi_update_cache=localhost")
+        verify([update, simulate, upgrade], *apply)
+        (self.directory / "fail").touch()
+        verify([update], *apply, reject=True)
+        (self.directory / "fail").unlink()
+        (self.directory / "current").touch()
+        self.assertIn("changed=0", verify([simulate], "--check"))
+        verify([update, simulate], *apply)
 
     def test_clock(self):
         # Only the temporary directory is on the task PATH. Never use the host's clock.

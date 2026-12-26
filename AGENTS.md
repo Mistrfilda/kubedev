@@ -13,14 +13,10 @@ scripts before relying on dated observations or installation examples.
   releases, image versions, scheduled jobs, migrations and queue consumers.
 - [microk8s-maintenance](.agents/skills/microk8s-maintenance/SKILL.md) covers node maintenance,
   MariaDB upgrades and recovery, registry cleanup and backup retention.
-- For host provisioning, use the [Ansible roadmap](docs/ansible.md#roadmap). Keep the
-  real inventory outside the checkout. Only `validate.yml` runs entirely on the Mac.
-  Preview [combined primary setup](docs/ansible.md#prepare-the-primary) with `site.yml --check`.
-  Use `pi_prepare_primary` alone for an authorized apply. After a requested manual reboot,
-  repeat the same command. Keep job activation and retention separate.
-  For individual stages, `pi_install_packages` covers packages only and `pi_configure_base`
-  also manages time and boot settings. Preserve the existing MicroK8s release, MetalLB
-  pools, registry data and ingress. Keep MetalLB addresses in the private inventory.
+- [raspberry-pi-ansible](.agents/skills/raspberry-pi-ansible/SKILL.md) covers host
+  provisioning, inventory, audits, Debian package updates and host cron jobs.
+  Keep the real inventory outside the checkout. Preview changes first. Preserve the
+  existing MicroK8s release, MetalLB pools, registry data and ingress.
   For a replacement Pi or disk, start with the [recovery checklist](docs/raspberry-pi-recovery.md).
 
 ## Local settings

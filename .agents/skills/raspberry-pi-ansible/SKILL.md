@@ -1,0 +1,41 @@
+---
+name: raspberry-pi-ansible
+description: Prepare, inspect or update the Raspberry Pi host using this repository's Ansible playbooks. Use for inventory, first boot, provisioning, APT upgrades and host cron jobs, or when changing and testing these playbooks.
+---
+
+# Raspberry Pi host automation
+
+Use the [quick start](../../../ansible/README.md) from the repository root on the Mac.
+Follow [AGENTS.md](../../../AGENTS.md#local-settings) for private files. Keep the real
+inventory outside the checkout. The Tracker version updater can rewrite ignored files.
+
+## Choose the operation
+
+- **New machine.** Start with [first boot and SSH](../../../docs/ansible.md#first-boot-and-ssh-access).
+  Confirm the host key independently. Use the private inventory with `validate.yml`
+  for a local check. The example inventory is for offline tests.
+- **Existing installation.** Use `audit.yml --check` to inspect the checkout and cluster.
+  It requires both to be present. Keep the output private.
+- **Provisioning.** Preview [site.yml](../../../ansible/site.yml) with `--check`.
+  It targets only the primary. A clean host may stop at missing prerequisites.
+  For an authorized apply use `pi_prepare_primary` with the exact primary alias.
+  After a requested manual reboot repeat the same command, then preview again.
+  Look for the final audit as well as `changed=0`.
+- **OS packages.** Use [apt.yml](../../../docs/ansible.md#update-debian-packages)
+  separately. A preview uses existing indexes. A refresh writes indexes, and an
+  upgrade may restart services. Keep Snap refreshes and MicroK8s upgrades separate.
+- **Host jobs.** [Maintenance](../../../docs/ansible.md#prepare-host-maintenance)
+  prepares files without enabling schedules. Existing jobs keep running. Check
+  for a private downloader before assuming a fresh restore is complete. Activate
+  jobs and retention separately only within the requested scope.
+
+## Run and verify
+
+- Keep the localhost validation play in the run. Omitting it with `--limit` breaks
+  the identity checks. Hosts listed under `workers` are inventory entries only.
+- Preview the narrowest applicable play before an authorized change. If a run fails,
+  inspect the completed stages before retrying. Verify the node and affected services
+  afterwards. Report predicted changes separately from applied ones.
+- Test changes offline with `python3 -B tools/test-ansible.py`. Use simulated commands
+  for writes, reboot boundaries and partial runs. Keep the standalone plays and
+  [combined setup](../../../docs/ansible.md#prepare-the-primary) consistent.
