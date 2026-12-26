@@ -26,8 +26,9 @@ inventory outside the checkout. The Tracker version updater can rewrite ignored 
   upgrade may restart services. Keep Snap refreshes and MicroK8s upgrades separate.
 - **Storage.** The [NFS play](../../../docs/nfs.md) has separate opt-ins for
   setup, a one-off test and the read-only OAuth export. Preview the selected
-  operation first. The server hosts live Tracker volumes. Keep the original PVCs
-  and never use real files in a test.
+  operation first. Preserve the active Tracker volumes and the
+  [released OAuth PV](../../../docs/pvc-migration.md#retirement). Do not recreate
+  the old hostpath claims or use real files in a test.
 - **Host jobs.** [Maintenance](../../../docs/ansible.md#prepare-host-maintenance)
   prepares files without enabling schedules. Existing jobs keep running. Check
   for a private downloader before assuming a fresh restore is complete. Activate

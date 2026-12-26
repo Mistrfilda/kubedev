@@ -20,7 +20,8 @@ deployment manifest before publishing.
 Prepare the [NFS server and CSI driver](nfs.md) and the [read-only OAuth
 export](nfs.md#prepare-the-oauth-export) first. On an existing installation,
 check the [migration record](pvc-migration.md) before touching any volume.
-Keep the original hostpath claims bound for recovery.
+Apply only the four NFS claims below. The [retired hostpath claims](pvc-migration.md#retirement)
+must stay absent. Preserve the released OAuth PV.
 
 ```shell
 microk8s kubectl apply -f my-portfolio-tracker-nginx-log-nfs-pvc.yaml

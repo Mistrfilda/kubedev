@@ -49,14 +49,16 @@ to manage applications.
 
 ### 5. Move selected Tracker jobs
 
-- [x] Preserve all four original PVCs. Verify the Nginx archive off the Pi and the local PHP and Puppeteer archive on the primary.
+- [x] Keep all four original PVCs through migration and the next release. Verify the Nginx archive off the Pi and the local PHP and Puppeteer archive on the primary.
 - [ ] Store and verify independent recovery copies of PHP logs, Puppeteer data and OAuth keys off the primary.
 - [x] Switch PHP, Morris and all 17 job templates to the shared PHP log claim. Retain the previous schedule states.
 - [x] Move [Nginx logs](pvc-migration.md#nginx-logs) to their own NFS claim. Verify the off-device archive, original log data and new writes.
 - [x] Move Puppeteer files to their own NFS claim for PHP and 15 job templates using the [PVC migration plan](pvc-migration.md).
 - [x] Verify [OAuth permissions](pvc-migration.md#oauth-permissions) on the current PHP pod.
 - [x] Copy the existing OAuth keys on the primary and verify read-only access from PHP and the non-root init container.
-- [ ] Verify a real OAuth sign-in and an existing token without logging credentials.
+- [x] Verify a new OAuth sign-in and authenticated dashboard access without logging credentials.
+- [ ] Confirm renewal of a session issued before migration, if one is still available.
+- [x] [Retire the four original PVCs](pvc-migration.md#retirement). Preserve the released OAuth PV and verify all eight remaining bindings.
 - [ ] Run one scraping job on the worker, verify the import and then expand gradually.
 
 ### 6. Automate backups and rehearse recovery

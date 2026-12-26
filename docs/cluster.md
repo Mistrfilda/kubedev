@@ -55,8 +55,8 @@ that depend on it.
 
 ## Data storage
 
-At the time of the original check, each of the eight PVCs was bound to its own PV in the
-`microk8s-hostpath` storage class. The node stored the data under
+After the Tracker migration and cleanup on 26 December 2026, eight PVCs remained
+bound. Four use `microk8s-hostpath`, the default storage class. Their data is under
 `/var/snap/microk8s/common/default-storage/` on the same NVMe drive as the OS.
 The static PVs `mariadb-pv`, `my-pt-log-pv` and `uptime-kuma-pv` defined in
 [volumes/](../volumes/) were unbound (`Available`). A backup of only `/mnt/data`,
@@ -65,21 +65,17 @@ The static PVs `mariadb-pv`, `my-pt-log-pv` and `uptime-kuma-pv` defined in
 | PVC | Purpose | Reclaim policy of the bound PV |
 |---|---|---|
 | `default/mariadb-pvc` | MariaDB database | `Retain` |
-| `default/my-pt-oauth-pvc` | Original OAuth volume retained for recovery | `Delete` |
-| `default/my-pt-log-pvc` | Original PHP and job logs retained for recovery | `Delete` |
-| `default/my-pt-pvc` | Original Nginx logs retained for recovery, no active writer | `Delete` |
-| `default/my-pt-puppeter-pvc` | Original Puppeteer files retained for recovery | `Delete` |
 | `rabbitmq-app/rabbitmq-data-rabbitmq-0` | RabbitMQ data in a PVC created from the StatefulSet template | `Delete` |
 | `uptime-kuma/uptime-kuma-pvc` | Monitoring state | `Delete` |
 | `container-registry/registry-claim` | Local images | `Delete` |
 
-On 26 December 2026 the [NFS pilot](nfs.md) added the NFS CSI driver in
-`kube-system` and the `nfs-shared` StorageClass. Both test pods ran on the
-primary. After cleanup of the test namespace, PV and directory, all 12 remaining
-claims kept their bindings. `microk8s-hostpath` remained the default.
+The [NFS pilot](nfs.md) added the NFS CSI driver in `kube-system` and the
+`nfs-shared` StorageClass. Both test pods ran on the primary. The test namespace,
+PV and directory have been removed.
 
 The [Tracker migration](pvc-migration.md) added four active PVCs in `default`.
-All use `Retain`. The old hostpath copies contain data only up to the switch.
+All use `Retain`. The [original OAuth PV](pvc-migration.md#retirement) is
+intentionally `Released` with `Retain`. Keep its claim reference and directory intact.
 
 | Active claim | Capacity | Storage |
 |---|---|---|
@@ -89,7 +85,7 @@ All use `Retain`. The old hostpath copies contain data only up to the switch.
 | `my-pt-oauth-nfs` | 1 GiB | PHP only, static NFS PV, read-only export and mounts |
 
 The three dynamic claims have separate CSI subdirectories. The static PV uses
-`spec.nfs.path`. Both exports and the original claims use the same NVMe drive.
+`spec.nfs.path`. Both exports and the retained OAuth volume use the same NVMe drive.
 Only the primary currently has access. Verify all four paths when planning backups.
 
 Before a backup or restore, find the PV in the `VOLUME` column for the relevant PVC.

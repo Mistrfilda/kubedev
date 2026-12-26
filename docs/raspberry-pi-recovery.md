@@ -54,8 +54,9 @@ and scripts in this repository cover only part of the process.
 
 - Prepare [NFS](nfs.md) and its read-only OAuth export before restoring the four
   [active Tracker claims](pvc-migration.md). Verify the new CSI directories and
-  restore their access permissions. The old hostpath claims are recovery copies
-  from the switch and contain no later writes.
+  restore their access permissions. The [old Tracker PVCs](pvc-migration.md#retirement)
+  are gone. If the original drive is readable, the released OAuth PV still holds
+  the keys from the migration. A replacement drive needs an independent copy.
 - The [MariaDB deployment script](../scripts/deploy-mariadb.sh) requires an existing
   bound PVC and stopped workloads. The [upgrade procedure](mysql.md) covers rollback
   within the same installation. Importing a backup onto a new drive requires a separate

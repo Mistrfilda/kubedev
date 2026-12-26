@@ -1,14 +1,14 @@
 # Moving Tracker files to NFS
 
-The [smoke test](nfs.md) uses disposable data on its own PVC. Plan each application
-migration separately and keep the original PVC bound.
+The [smoke test](nfs.md) uses disposable data on its own PVC. The migration below
+is complete. See [retirement](#retirement) for the current recovery options.
 
 ## What must move together
 
 Create a **new, distinct** PVC in `default` for each source. Use `ReadWriteMany` for
 logs and Puppeteer, and a separate [read-only volume for OAuth](#oauth-permissions).
 All four destinations are active on the primary as of 26 December 2026.
-Each has its own directory and a `Retain` PV. Keep the original PVCs for recovery.
+Each has its own directory and a `Retain` PV. The original names below are historical.
 
 | Original PVC | Destination PVC | Workloads to switch together |
 |---|---|---|
@@ -25,8 +25,9 @@ and [consumer](../cronjobs/my-portfolio-tracker-queues-consumers.yaml) manifests
 - Verify the context and [actual bindings](cluster.md#data-storage) in both directions.
   Record PVC and PV names and UIDs, claim references, source node affinity, host path,
   destination CSI handle and reclaim policies privately. Verify both claims are
-  bound and the destination is empty. The four original PVs had `Delete` at the
-  last check. Never delete or recreate these claims. Verify `Retain` on new PVs.
+  bound and the destination is empty. The four original PVs had `Delete` during
+  migration. Keep the sources bound until a separate retirement decision.
+  Verify `Retain` on new PVs.
 - Check free space and inodes for both copies and ongoing growth. The NFS export
   and original volumes share one NVMe drive. Verify a recoverable off-device copy
   before switching. Test access from each intended node with the actual container
@@ -36,8 +37,8 @@ and [consumer](../cronjobs/my-portfolio-tracker-queues-consumers.yaml) manifests
 
 **Completed on 26 December 2026.** The only writer, `default/nginx-deployment`,
 now uses `my-pt-nginx-log-nfs`. Both original logs were verified against an
-off-device archive and the NFS copy. The old `my-pt-pvc` remains bound and
-unused. New entries exist only on NFS. Do not repeat the copy over live logs.
+off-device archive and the NFS copy. New entries exist only on NFS.
+Do not repeat the copy over live logs.
 
 The new claim requests 3 GiB from `nfs-shared`. Verify the new PV uses the claim UID in its
 directory name, the expected server and `Retain`. Keep the test claim separate.
@@ -62,8 +63,7 @@ directory name, the expected server and `Retain`. Keep the test claim separate.
 
 The [release script](../scripts/deploy-my-portfolio-tracker.sh) reapplies the
 Deployment from the Pi checkout. Keep releases paused until that checkout
-references the new claim. Running an older manifest can silently move logging
-back to the old PVC.
+references the new claim. An older manifest can leave pods waiting for a retired PVC.
 
 ## PHP logs and Puppeteer
 
@@ -94,7 +94,8 @@ missed runs. The migration restored 13 enabled schedules and four suspended ones
 The [dedicated export](nfs.md#prepare-the-oauth-export) serves the original OAuth
 files read-only. The keys were copied locally on the primary after the other
 two trees. They were excluded from the archive. Keep `root_squash` enabled.
-Both copies are on one disk. A separate secure recovery copy remains outstanding.
+The active export and the retained hostpath PV share one disk. A separate
+secure recovery copy remains outstanding.
 
 Preserve the [three original keys](my-portfolio-tracker.md#oauth-keys), owner
 `33:33`, directory mode `0700` and file modes `0600`. Never print or regenerate
@@ -122,10 +123,32 @@ check does not verify a real sign-in or an existing token.
    OAuth sessions as applicable. Restore traffic, replicas and the original schedule
    states after checking for missed runs. Keep previously suspended jobs suspended.
 
+## Retirement
+
+On 26 December 2026, after a successful release using NFS, we removed all four
+original Tracker PVCs in `default`. The eight remaining PVCs kept their bindings.
+
+- MicroK8s reclaimed the original Nginx, PHP log and Puppeteer PVs and their
+  directories. The Nginx archive on the Mac and the PHP log and Puppeteer archive
+  on the Pi contain only data up to the migration.
+- Before removing `my-pt-oauth-pvc`, we changed its bound PV to `Retain`.
+  The original PV is intentionally `Released`. Identify it by the claim reference
+  `default/my-pt-oauth-pvc`, its original UID and the `microk8s-hostpath` class.
+  Preserve the reference and the directory. All three files remained in place
+  with unchanged metadata. The live claim is `my-pt-oauth-nfs`.
+- Fourteen completed pods still referenced the old claims. We checked their
+  successful exits and completed Jobs before deleting those pods. Kubernetes
+  then released the protected claim normally. The Jobs remained in history.
+
 ## Rollback
 
-Before any writes to the new volume, restore the original references and verify the
-old mounts. After **any** new writes, including startup logs, stop writers again,
-preserve both versions and reconcile changes into a separately verified recovery
-copy before switching back. A blind switch loses access to newer data. Keep both
-claims until a separate retirement decision.
+For an application rollback, keep the current NFS volumes, read-only OAuth
+mounts and init check. Older ReplicaSets and completed Jobs may refer to retired
+claims. Inspect the pod template before using a previous revision. Recreating
+an old PVC by name does not restore its files.
+
+For a future storage migration, keep both claims until retirement. Before the
+first write to the new volume, rollback can restore the original references.
+After any writes, including startup logs, stop writers again, preserve both
+versions and reconcile changes into a separately verified recovery copy before
+switching back.
