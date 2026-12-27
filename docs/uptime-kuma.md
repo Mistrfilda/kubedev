@@ -31,3 +31,93 @@ microk8s kubectl create -f volumes/uptime-kuma-pvc.yaml
 microk8s kubectl apply -f deployment/uptime-kuma-deployment.yaml
 microk8s kubectl apply -f services/uptime-kuma-service.yaml
 ```
+
+## Manage the monitoring configuration
+
+Run the [standalone play](../ansible/uptime-kuma.yml) on the Mac with the
+[private inventory](ansible.md#inventory-and-ownership). Substitute the primary
+alias for `pi_a`. The play checks the host, context, running pod and data mount.
+It targets the single-user SQLite installation in `louislam/uptime-kuma:2.5.9`
+and uses its bundled SQLite CLI and Socket.IO client. Check the schema and API in
+an isolated instance before changing the version guard. No Galaxy collection is required.
+
+### Adopt an existing instance once
+
+Start with the configured, running instance. Preview the export, then save it.
+Skip this step if you already have the private YAML.
+
+```bash
+inventory="$HOME/.config/kubedev/inventory.yml"
+ansible-playbook -i "$inventory" ansible/uptime-kuma.yml --check -e pi_export_kuma=pi_a
+ansible-playbook -i "$inventory" ansible/uptime-kuma.yml -e pi_export_kuma=pi_a
+ansible-playbook -i "$inventory" ansible/uptime-kuma.yml --check
+```
+
+Export creates `~/.config/kubedev/uptime-kuma.yml` once with mode `0600` in a
+private directory (`0700`). It refuses replacement and symlinks. The document
+contains plaintext push tokens, connection strings, HTTP credentials and the
+Discord webhook. Keep it outside Git and back it up securely off both machines.
+Keep Ansible debug logging off. The play reads SQLite in read-only mode over SSH.
+Only counts and the positions and field names of proposed changes appear in the recap.
+
+### Edit and apply
+
+Edit the private YAML directly. Its three lists hold Discord notifications,
+monitors (including groups) and status pages. Use unique names for monitors and
+notifications, and slugs for pages. References use names so a fresh database
+can assign new IDs. Treat a rename as a separate migration. A push monitor
+requires a unique token which stays fixed after creation. For example, an entry
+in the `monitors` list could look like this after substituting private values.
+
+```yaml
+- name: Example scheduled job
+  type: push
+  parent: Example group
+  active: true
+  interval: 1200
+  retryInterval: 1200
+  maxretries: 0
+  resendInterval: 0
+  notifications: [Example channel]
+  pushToken: "<unique private token shared with the sender>"
+```
+
+Set `parent: null` for top-level items. Intervals are in seconds. Use
+`notifications: []` for no alerts. Run a preview and check the one-based list
+positions against the private document. Apply only after reviewing the changes.
+
+```bash
+ansible-playbook -i "$inventory" ansible/uptime-kuma.yml --check
+ansible-playbook -i "$inventory" ansible/uptime-kuma.yml -e pi_apply_kuma=pi_a
+ansible-playbook -i "$inventory" ansible/uptime-kuma.yml --check
+```
+
+When changes are pending, enter the dashboard username, password and optional
+second factor at the hidden prompts. These credentials stay out of the document.
+The [controller plugin](../ansible/roles/uptime_kuma/action_plugins/kuma_sync.py)
+sends changes through SSH to the [Kuma client](../ansible/roles/uptime_kuma/files/apply.js)
+inside the pod. Only the authenticated application API performs writes.
+Creating or editing active monitors can start checks and send alerts. There is
+no automatic deletion of omitted objects. The play refuses to remove existing
+public groups or monitor links. It verifies the result with a fresh
+[read-only query](../ansible/roles/uptime_kuma/files/snapshot.sql).
+If a run stops partway through, preview the remaining changes before retrying.
+Expect `changed=0` after convergence.
+
+### Restore after a disk failure
+
+1. Prefer a consistent backup of the bound `/app/data` volume for history,
+   user accounts, uploads and instance settings. If it is unavailable, deploy
+   an empty Kuma of the tested version, choose SQLite and create the dashboard
+   account. Do not export the empty instance.
+2. Restore the private YAML to the Mac. Verify the [assigned NodePort](traefik.md#nodeport-clients)
+   and node address against the push senders. A new Service can receive a different
+   port. Reconcile endpoints before activating the jobs.
+3. Use the preview and apply commands above. The play supports groups, push,
+   HTTP with no authentication or Basic Auth, TCP port and MySQL checks,
+   Discord and the standard status page with its public group links. Proxies,
+   tags, uploaded logos and other providers or monitor types need a separate
+   migration. Configure custom status page domains separately.
+4. Verify the page and notification bindings and wait for normal heartbeats
+   from the scheduled senders. A clean preview verifies configuration only.
+   Use isolated targets and synthetic credentials for rehearsals.

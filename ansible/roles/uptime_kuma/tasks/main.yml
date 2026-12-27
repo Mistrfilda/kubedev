@@ -1,0 +1,70 @@
+---
+- name: Identify the running StatefulSet pod and its data mount
+  vars:
+    pod_fields: >-
+      jsonpath={.metadata.ownerReferences[0].kind}/{.metadata.ownerReferences[0].name}/{.spec.nodeName}/{.status.containerStatuses[?(@.name=="uptime-kuma")].ready}/{.spec.containers[0].image}/{.spec.volumes[?(@.name=="data")].persistentVolumeClaim.claimName}/{.spec.containers[0].volumeMounts[?(@.name=="data")].mountPath}
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['-n', 'uptime-kuma', 'get', 'pod/uptime-kuma-0', '-o', pod_fields] }}"
+  check_mode: false
+  changed_when: false
+  register: kuma_pod
+
+- name: Require the tested Kuma image and claim on the verified primary
+  ansible.builtin.assert:
+    that: kuma_pod.stdout == 'StatefulSet/uptime-kuma/' + k8s_node_name + '/true/louislam/uptime-kuma:2.5.9/uptime-kuma-pvc//app/data'
+    fail_msg: Check the Uptime Kuma pod, version, data claim and primary placement.
+    quiet: true
+
+- name: Export once or compare the private definitions with SQLite
+  block:
+    - name: Read private Kuma settings over SSH
+      kuma_sync:
+        operation: "{{ 'export' if pi_export_kuma is defined else 'preview' }}"
+      register: kuma_plan
+      no_log: true
+      diff: false
+  rescue:
+    - name: Report only the sanitized error
+      ansible.builtin.fail:
+        msg: "{{ ansible_failed_result.kuma_error | default('Kuma preview or export failed.') }}"
+
+- name: Show counts and changed fields only
+  ansible.builtin.debug:
+    msg: "{{ kuma_plan.summary }}"
+
+- name: Apply the reviewed plan through Kuma
+  when:
+    - not ansible_check_mode
+    - pi_apply_kuma is defined
+    - kuma_plan.pending
+  block:
+    - name: Read the Kuma dashboard username
+      ansible.builtin.pause:
+        prompt: Kuma dashboard username
+        echo: false
+      register: kuma_user
+      no_log: true
+
+    - name: Read the Kuma dashboard password
+      ansible.builtin.pause:
+        prompt: Kuma dashboard password
+        echo: false
+      register: kuma_password
+      no_log: true
+
+    - name: Read an optional second factor
+      ansible.builtin.pause:
+        prompt: Kuma one-time code (Enter if two-factor authentication is disabled)
+        echo: false
+      register: kuma_otp
+      no_log: true
+
+    - name: Recheck the plan, apply changes and verify convergence
+      kuma_sync:
+        operation: apply
+      no_log: true
+      diff: false
+  rescue:
+    - name: Report only the sanitized error
+      ansible.builtin.fail:
+        msg: "{{ ansible_failed_result.kuma_error | default('Kuma apply failed. Preview again before retrying.') }}"

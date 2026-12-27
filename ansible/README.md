@@ -62,6 +62,17 @@ Reserve a dedicated `pi_metallb_ip` outside DHCP and all node addresses.
 primary. Repeat its preview and expect `changed=0`. See the [ingress guide](../docs/ingress.md)
 for LAN checks and the optional Wi-Fi workaround.
 
+## Manage Uptime Kuma
+
+Follow the [one-time export and restore guide](../docs/uptime-kuma.md#manage-the-monitoring-configuration)
+after deploying Kuma and creating the dashboard account. The separate
+[Kuma play](uptime-kuma.yml) uses `~/.config/kubedev/uptime-kuma.yml` on the Mac.
+Once the private file exists, preview differences without logging into the dashboard.
+
+```bash
+ansible-playbook -i "$inventory" ansible/uptime-kuma.yml --check
+```
+
 ## Add a worker
 
 Check the primary now, even with no worker in inventory.

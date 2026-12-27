@@ -56,7 +56,7 @@ class AnsibleTests(unittest.TestCase):
     def test_public_example(self):
         self.check_playbook(EXAMPLE)
         for playbook in ("audit.yml", "bootstrap.yml", "apt.yml", "microk8s.yml", "primary.yml", "maintenance.yml",
-                         "site.yml", "nfs.yml", "placement.yml", "ingress-wifi.yml", "worker-preflight.yml",
+                         "site.yml", "uptime-kuma.yml", "nfs.yml", "placement.yml", "ingress-wifi.yml", "worker-preflight.yml",
                          "worker.yml", "worker-verify.yml", "worker-test.yml", "worker-nfs.yml"):
             with self.subTest(playbook=playbook):
                 self.check_playbook(EXAMPLE, playbook, "--syntax-check")
@@ -89,6 +89,24 @@ class AnsibleTests(unittest.TestCase):
         for bad in ("/srv/kubedev/private.sh", "/var/tmp/../bad.sh", "/tmp/script%bad.sh"):
             self.check_playbook(EXAMPLE, "maintenance.yml", "--check", "-e", f"pi_vps_downloader={bad}",
                                 reason="Check the GitHub clone URL")
+
+    def test_kuma(self):
+        for flags in ("", "pi_apply_kuma=pi_b", "pi_export_kuma=pi_b", "pi_export_kuma=pi_a pi_apply_kuma=pi_a"):
+            self.check_playbook(EXAMPLE, "uptime-kuma.yml", *(["-e", flags] if flags else []),
+                                reason="Preview with --check")
+        for flags in ("", "pi_export_kuma=pi_a", "pi_apply_kuma=pi_a"):
+            self.check_playbook(EXAMPLE, "uptime-kuma.yml", "--check", *(["-e", flags] if flags else []),
+                                reason="Use the private inventory")
+
+        # Use the controller's Ansible and PyYAML, also when installed via Homebrew.
+        test = self.directory / "controller.yml"
+        test.write_text(json.dumps([{
+            "hosts": "localhost", "gather_facts": False,
+            "tasks": [{"ansible.builtin.command": {"argv": [
+                "{{ ansible_playbook_python }}", "-IB", str(ANSIBLE.parent / "tools/test-uptime-kuma.py"),
+            ]}}],
+        }]))
+        self.check_playbook(EXAMPLE, test)
 
     def test_apt_guards(self):
         for flags in ("", "pi_update_cache=pi_b", "pi_upgrade_packages=pi_b",

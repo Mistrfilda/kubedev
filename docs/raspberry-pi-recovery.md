@@ -12,6 +12,9 @@ and scripts in this repository cover only part of the process.
 - The original OAuth keys, Uptime Kuma configuration and, depending on recovery
   requirements, RabbitMQ data and any other required volume contents. Verify the
   actual PVC-to-PV bindings using the [storage overview](cluster.md#data-storage).
+- Back up the private [Kuma definitions](uptime-kuma.md#manage-the-monitoring-configuration)
+  from `~/.config/kubedev/uptime-kuma.yml` separately from the Pi and the Mac.
+  Keep the file private. History and accounts require the data backup.
 - Private copies of `docs/cluster.local.md`, the Ansible inventory and the actual
   [VPS downloader file](ansible.md#prepare-host-maintenance) behind the local symlink.
   The [settings template](cluster.local.example.md) lists the details needed for recovery.
@@ -51,7 +54,9 @@ and scripts in this repository cover only part of the process.
    without printing the keys.
 6. **Check the application before enabling scheduled tasks.** Verify database connectivity,
    queue availability, Valkey, [LAN routing](ingress.md#verify-from-the-lan) and sign-in.
-   Only then resume scheduled jobs, consumers, monitoring and downloads.
+   Check the [Kuma restore procedure](uptime-kuma.md#restore-after-a-disk-failure)
+   and confirm the push endpoint before resuming scheduled jobs, consumers,
+   monitoring and downloads.
    Verify a new backup and review the
    [retention preview](cleanup.md#database-backups) before scheduling deletion.
 
