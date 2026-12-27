@@ -1,0 +1,68 @@
+---
+- name: Check placement and membership before touching the selected Pi
+  ansible.builtin.import_playbook: worker-preflight.yml
+  vars:
+    worker_operation: join
+
+- name: Prepare exactly one Raspberry Pi as a MicroK8s worker
+  hosts: workers
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  vars_files: [vars/worker.yml]
+  pre_tasks:
+    - ansible.builtin.import_tasks: tasks/worker_target.yml
+    - name: Require this worker to be explicitly selected for changes
+      ansible.builtin.assert:
+        that: ansible_check_mode or pi_join_worker | default('') == inventory_hostname
+        quiet: true
+  tasks:
+    - name: Prepare base packages, NFS client, clock and memory cgroups
+      ansible.builtin.include_role:
+        name: pi_base
+
+    - name: Stop before installing MicroK8s if boot or package prerequisites are pending
+      when: >-
+        pi_missing_flags.stdout_lines | length > 0 or 'memory' not in pi_controllers.stdout.split()
+        or (ansible_check_mode and (pi_packages is changed or 'NTPSynchronized=yes' not in pi_clock.stdout_lines))
+      block:
+        - ansible.builtin.debug:
+            msg: Complete base setup first. If boot flags changed, reboot this worker manually and repeat the same play.
+        - ansible.builtin.meta: end_host
+
+    - name: Install only on a clean worker without granting cluster administration
+      ansible.builtin.include_role:
+        name: microk8s
+        tasks_from: snap
+      when: not before_join.member
+
+    - name: Defer registry and join until the snap is installed
+      when: ansible_check_mode and not before_join.member
+      block:
+        - ansible.builtin.debug:
+            msg: The apply will configure the registry and join this Pi as a worker. No invitation was created.
+        - ansible.builtin.meta: end_host
+
+    - name: Configure the containerd registry client without adding the SSH user to microk8s
+      ansible.builtin.include_role:
+        name: registry_client
+        apply:
+          become: true
+
+    - name: Enroll only a snap installed during this run
+      ansible.builtin.include_tasks: tasks/worker_join.yml
+      when: not ansible_check_mode and not before_join.member
+
+    - name: Confirm that the primary can reach the worker kubelet
+      ansible.builtin.wait_for:
+        host: "{{ hostvars[pi_worker].ansible_host }}"
+        port: 10250
+        timeout: 20
+      delegate_to: "{{ primary_alias }}"
+      changed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Report active worker membership
+      ansible.builtin.debug:
+        msg: Worker membership verified. Run worker-test.yml before extending storage access.

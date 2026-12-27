@@ -94,6 +94,27 @@ class GuardChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "excluded"):
             self.guard.check_node([primary, worker], "a", True, "192.0.2.3")
 
+    def test_tracker_worker_requires_current_nfs_verification(self):
+        primary = self.node("a", **PRIMARY, **TRACKER)
+        worker = self.node("b", **TRACKER, **{"node.kubernetes.io/microk8s-worker": "microk8s-worker"})
+        worker["status"]["addresses"] = [{"type": "InternalIP", "address": "192.0.2.2"}]
+        worker["metadata"]["uid"] = "current"
+        for marker in ("", "former:192.0.2.2", "current:192.0.2.4"):
+            worker["metadata"]["annotations"] = {"kubedev.io/nfs-verified": marker}
+            with self.assertRaisesRegex(ValueError, "NFS verification"):
+                self.guard.check_node([primary, worker], "a", False)
+        worker["metadata"]["annotations"]["kubedev.io/nfs-verified"] = "current:192.0.2.2"
+        self.guard.check_node([primary, worker], "a", False)
+        for label in ("node.kubernetes.io/microk8s-controlplane", "node-role.kubernetes.io/control-plane",
+                      "node-role.kubernetes.io/master"):
+            worker["metadata"]["labels"][label] = ""
+            with self.assertRaisesRegex(ValueError, "NFS verification"):
+                self.guard.check_node([primary, worker], "a", False)
+            del worker["metadata"]["labels"][label]
+        del worker["metadata"]["labels"]["node.kubernetes.io/microk8s-worker"]
+        with self.assertRaisesRegex(ValueError, "NFS verification"):
+            self.guard.check_node([primary, worker], "a", False)
+
     def test_missing_and_pending_claims_only_for_new_installs(self):
         pending = {"status": {"phase": "Pending"}, "metadata": {},
                    "spec": {"storageClassName": "microk8s-hostpath"}}

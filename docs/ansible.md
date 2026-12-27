@@ -43,14 +43,15 @@ to manage applications.
 - [x] Move [Traefik](ingress.md) to a dedicated MetalLB address and enable the Wi-Fi workaround on the primary.
 - [x] Point [local DNS](ingress.md#verify-from-the-lan) at the dedicated address. Verify the gateway, controller and primary resolve it.
 - [x] Retire the temporary Traefik alias and verify fresh sensor traffic and Uptime Kuma monitors.
-- [ ] Complete the remaining [pre-join checks](#before-admitting-the-first-worker) for networking, ingress and registry access.
-- [ ] Automate worker setup and a worker-only join. Verify that a repeat run skips the join.
-- [ ] Run the [Gotenberg test](#joining-testing-and-removing-a-worker), retire the worker and rejoin it.
+- [x] Run the [read-only preflight](worker.md#before-the-worker-arrives) on the current primary.
+- [x] Implement [worker preparation and worker-only enrollment](worker.md#preview-and-join), membership checks and the [isolated workload test](worker-test.md).
+- [ ] Complete the [network checks](#before-admitting-the-first-worker) with the second Pi. Join it and verify that a repeat run skips enrollment.
+- [ ] Test the registry, DNS and Gotenberg across nodes. [Retire the worker](#joining-testing-and-removing-a-worker) and rehearse a rejoin.
 
 ### 4. Verify shared storage across nodes
 
-- [ ] Extend the primary-only play to permit verified workers and configure their NFS clients. Test access with the application's user and group IDs.
-- [ ] Mount one disposable `ReadWriteMany` claim on both nodes. Verify concurrent writes and cross-node reads.
+- [x] Implement worker NFS client setup, [export authorization and a separate scheduling opt-in](worker.md#verify-nfs-separately).
+- [ ] Test a disposable `ReadWriteMany` claim across two real nodes with the application's user and group IDs. Verify cross-node reads, writes and the read-only OAuth mount.
 
 ### 5. Move selected Tracker jobs
 
@@ -116,8 +117,9 @@ the running pods. Recheck the live bindings and node affinity before changing pl
 | [Scheduled jobs](../cronjobs/my-portfolio-tracker-cronjobs.yaml) and [consumers](../cronjobs/my-portfolio-tracker-queues-consumers.yaml) | All 17 CronJobs mount the log PVC. Fifteen also mount the browser files PVC. | Keep on the primary until cross-node NFS tests pass. The work report and Redis cache cleanup jobs need only the log claim. |
 | MariaDB, RabbitMQ, Uptime Kuma and registry | Each has its own local data. RabbitMQ's StatefulSet creates its claim from a template. | Keep on the primary. Verify backups and restore procedures before considering storage changes. |
 
-Before moving work, measure CPU, memory and disk pressure. Keep a new worker
-unschedulable until the storage access and local workload placement checks pass.
+Before moving work, measure CPU, memory and disk pressure. Unconstrained pods
+can run on a newly joined worker. Keep the Tracker label off the worker until
+storage access and local workload placement checks pass.
 
 ## Workload placement
 
@@ -144,12 +146,12 @@ advertisement settings. Repeat the preview after an add-on change. Expect
 | Required node label | Workloads | Who may receive it |
 |---|---|---|
 | `kubedev.io/primary=true` | MariaDB, RabbitMQ, Uptime Kuma, registry and Valkey | Only the verified primary |
-| `kubedev.io/tracker-nfs=true` | PHP, Nginx, Morris and all 17 Tracker CronJobs | Currently only the primary |
+| `kubedev.io/tracker-nfs=true` | PHP, Nginx, Morris and all 17 Tracker CronJobs | The primary and explicitly enabled workers with verified NFS access |
 
 The [deployment checks](../scripts/check-placement.py) reject a second primary or
-a worker with the Tracker label. Before allowing that label on a worker, extend
-the NFS client allowlist and checks, test both exports and verify mount permissions
-with the application UIDs. The label alone grants no storage access. Gotenberg
+a Tracker worker without matching NFS verification. Update the primary checkout
+and complete [worker storage checks](worker.md#verify-nfs-separately) before
+opting into scheduling. The label alone grants no storage access. Gotenberg
 has no node selector. Keep the NFS server and host cron jobs on the primary.
 
 Application manifests own their pod selectors. Changing an existing selector
@@ -202,7 +204,8 @@ its APT bindings are missing, install `python3` and `python3-apt` on the new OS.
 Repeat the check, then [prepare the private inventory](#inventory-and-ownership).
 Before the first base preview, refresh package indexes with
 [Ansible](#update-debian-packages) or `sudo apt-get update` on the Pi.
-The SSH check also works on a future worker. Worker provisioning is still planned.
+For a worker, run `sudo apt-get update` directly on the new Pi. Then follow the
+[worker guide](worker.md#prepare-the-os-and-inventory).
 
 ## Inventory and ownership
 
@@ -232,24 +235,18 @@ script path on the primary. Its parent directory must be the VPS backup director
 separate from `kubedev_checkout`. Keep credentials, tokens and key material outside
 the inventory. The playbooks never load the Markdown notes. Leave `workers.hosts`
 empty until there is another Pi.
-For a second Pi, replace the `workers` section under `pi_cluster.children` as follows.
-
-```yaml
-workers:
-  hosts:
-    pi_b:
-      ansible_host: node-b.example.invalid
-      ansible_user: operator
-      k8s_node_name: node-b
-```
+For a second Pi, use the [worker inventory example](worker.md#prepare-the-os-and-inventory).
+The worker plays require stable private IPv4 addresses for both SSH targets and
+the primary's IPv4 address with port 32000 for `pi_registry`.
 
 ### Run from the Mac
 
 Use `ansible-core` 2.19 or newer (tested with 2.22.1). Run these commands from the
 repository root. The [validation play](../ansible/validate.yml) checks group membership,
 unique node names and addresses, and required fields locally. The remote plays repeat
-this validation before connecting to the **primary only**. Leave out `--limit` so the
-local play runs. For a rehearsal, substitute the separate test inventory path below.
+this validation before connecting. The worker plays also check the primary
+before accessing the selected worker. Leave out `--limit` so the local play
+runs. For a rehearsal, substitute the separate test inventory path below.
 Check the primary's address in the selected file before any remote command.
 
 ```bash
@@ -546,14 +543,17 @@ valid backup arrived. Once verified, enable daily retention at 04:00.
 ansible-playbook -i "$inventory" ansible/maintenance.yml -e pi_enable_retention=pi_a
 ```
 
-### Remaining playbooks and roles
+### Worker playbooks
+
+Follow the [worker guide](worker.md) for the commands in order.
 
 | Playbook under `ansible/` | Scope and responsibilities | Completion check |
 |---|---|---|
-| Worker preparation | Reuse the base, MicroK8s and registry roles on one selected worker. | Verify host identity and prerequisites before joining. |
-| `join-worker.yml` | Admit one prepared worker to the expected cluster. Request a fresh invitation on the primary only when needed. | Correct worker identity and role, Ready, network and image tests pass. Repeating the play skips the join. |
-| `verify.yml` | Check readiness, endpoints, pod placement, PV ownership and scheduled tasks. Keep the disposable workload test opt-in. | Report results per host and any remaining single points of failure. |
-| `retire-worker.yml` | Explicit maintenance operation for a selected worker. Inspect local data and workloads before eviction and removal. | Worker absent from membership and traffic paths. Primary services remain healthy. |
+| [worker-preflight.yml](../ansible/worker-preflight.yml) | Check the primary before a worker is available. | Placement, storage, ingress and network checks pass. |
+| [worker.yml](../ansible/worker.yml) | Prepare the OS, NFS client, snap and registry client. Join one clean Pi as a worker. | Ready worker. A repeat run skips the join. |
+| [worker-verify.yml](../ansible/worker-verify.yml) | Match the primary's membership record against the worker over SSH. | The role, boot ID and IP match. |
+| [worker-test.yml](../ansible/worker-test.yml) | Run an isolated image pull and PDF conversion. | Test namespace removed after success. |
+| [worker-nfs.yml](../ansible/worker-nfs.yml) | Extend managed exports and test access. Scheduling is a separate choice. | Verified node UID and IP recorded after successful cleanup. |
 
 Run cluster-wide changes in a play targeting the singleton primary group. For worker
 changes use one host at a time and [delegate](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_delegation.html)
@@ -625,31 +625,22 @@ cause an automatic drain, reset or deletion.
 
 ## Joining, testing and removing a worker
 
-1. Require one primary and distinct workers. Reject overlapping roles, duplicate
-   addresses or node names, and a missing or ambiguous worker target. Verify the
-   primary's identity and readiness. Compare worker state and membership. Skip an
-   existing healthy member of the right role. Stop on a stale record, foreign cluster,
-   unrecognized standalone installation or partial join. Never reset it automatically.
-2. On the primary, request a [single-use invitation](https://canonical.com/microk8s/docs/command-reference)
-   with `microk8s add-node --token-ttl -1`. Select the expected LAN endpoint and retain
-   certificate verification. Run `microk8s join` with `--worker` on the selected Pi.
-   Use [no_log](https://docs.ansible.com/projects/ansible/latest/reference_appendices/logging.html)
-   on both tasks, keep the invitation in memory only, and exclude it from debugging,
-   saved facts and reports. If interrupted, inspect membership before requesting another.
-3. Verify Ready status, worker-only membership, node addresses, DNS, registry pulls
-   and the network plugin. Confirm production pod placement, PV bindings, external
-   ingress and that no extra host maintenance jobs were installed.
-4. In a separate test namespace, use a unique Service and a worker selector for a
-   disposable [Gotenberg](gotenberg.md) instance. From a pod on the primary, resolve
-   the test Service, check `/health` and render a small local HTML sample. Verify
-   where both pods ran. Remove only the test resources. Repeat the join play and
-   confirm no invitation, reboot or new membership change.
-5. To retire a worker, inventory its data and dependent pods, cordon it and
+Follow the [worker guide](worker.md) for one Pi at a time. Verify membership
+and run the isolated [network test](worker-test.md) before extending
+[NFS access](nfs.md). Confirm production pod placement, PV bindings, external
+ingress and that no extra host maintenance jobs were installed.
+
+Worker removal is manual.
+
+1. Inventory its data and dependent pods, cordon it and
    [drain it safely](https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/).
-   Stop on unplanned data loss or blocked eviction. For a reachable worker use
+   Stop on unplanned data loss or blocked eviction.
+2. For a reachable worker use
    [leave and remove-node](https://canonical.com/microk8s/docs/clustering) in order.
-   Verify service health and remove the inventory entry last. Handle a failed or
-   unreachable worker separately. Do not force removal as a routine retry.
+   Handle a failed or unreachable worker separately. Do not force removal as
+   a routine retry.
+3. Revoke the worker's access to both NFS exports before reusing its address.
+   Verify service health and remove the inventory entry last.
 
 ## Testing changes
 

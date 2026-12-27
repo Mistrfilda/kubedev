@@ -1,0 +1,89 @@
+---
+- name: Validate the inventory before connecting
+  ansible.builtin.import_playbook: validate.yml
+
+- name: Check the target and the LAN settings before SSH
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    primary_host: "{{ hostvars[groups.primary[0]] }}"
+  tasks:
+    - name: Require an exact worker alias and a separate join authorization
+      ansible.builtin.assert:
+        that:
+          - pi_inventory_validated | default(false)
+          - pi_worker is defined or worker_operation | default('inspect') == 'inspect'
+          - pi_worker is undefined or (pi_worker is string and pi_worker in groups.get('workers', []))
+          - pi_worker is undefined or pi_worker is match('^[a-zA-Z0-9_][a-zA-Z0-9_-]*\Z')
+          - pi_join_worker is undefined or (worker_operation | default('inspect') == 'join' and pi_join_worker == pi_worker)
+          - worker_operation | default('inspect') != 'join' or ansible_check_mode or pi_join_worker is defined
+          - pi_install_packages is undefined and pi_prepare_primary is undefined
+        fail_msg: Select one inventory worker with pi_worker. Preview first, then set pi_join_worker to the same alias only for worker.yml.
+        quiet: true
+
+    - name: Require distinct private LAN addresses and one registry on the primary
+      vars:
+        target: "{{ hostvars[item] }}"
+      ansible.builtin.assert:
+        that:
+          - target.ansible_host is match('^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)[0-9.]+$')
+          - target.ansible_host != primary_host.pi_metallb_ip
+          - target.pi_registry == primary_host.ansible_host ~ ':32000'
+          - target.pi_microk8s_channel == primary_host.pi_microk8s_channel
+          - target.k8s_node_name | length <= 63
+        fail_msg: Use stable private IPv4 addresses, matching MicroK8s channels and the primary LAN registry throughout pi_cluster.
+        quiet: true
+      loop: "{{ groups.pi_cluster }}"
+
+- name: Verify the primary and current workload placement without changing the cluster
+  hosts: primary
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  vars_files: [vars/placement.yml]
+  vars:
+    microk8s: /snap/bin/microk8s
+    kubectl: ["{{ microk8s }}", kubectl, "--context={{ k8s_context }}", --request-timeout=15s]
+  tasks:
+    - ansible.builtin.import_tasks: tasks/identity.yml
+    - ansible.builtin.import_tasks: tasks/microk8s_settings.yml
+    - ansible.builtin.import_tasks: tasks/addon_settings.yml
+    - name: Verify the active MicroK8s channel
+      ansible.builtin.include_role:
+        name: microk8s
+        tasks_from: read_snap
+    - name: Require an installed primary
+      ansible.builtin.assert:
+        that: pi_snap_active | length == 1
+        quiet: true
+    - name: Verify the primary checkout
+      ansible.builtin.command:
+        argv: [git, -C, "{{ kubedev_checkout }}", rev-parse, --verify, HEAD]
+      changed_when: false
+      check_mode: false
+      no_log: true
+    - ansible.builtin.import_tasks: tasks/cluster_identity.yml
+    - ansible.builtin.import_tasks: tasks/placement_check.yml
+    - name: Require completed placement before admitting any worker
+      ansible.builtin.assert:
+        that:
+          - pi_placement.stdout_lines == []
+          - advertisement.spec | default({}) == primary_announcement
+        fail_msg: Review placement.yml on the primary before proceeding.
+        quiet: true
+    - name: Check the existing cluster and worker membership
+      ansible.builtin.import_tasks: tasks/worker_cluster.yml
+      vars:
+        primary_alias: "{{ inventory_hostname }}"
+    - name: Record the verified state for this run
+      ansible.builtin.set_fact:
+        pi_worker_before: "{{ pi_cluster_probe.stdout | from_json }}"
+      no_log: true
+    - name: Require an existing worker for post-join checks
+      ansible.builtin.assert:
+        that: pi_worker_before.member
+        fail_msg: Run worker.yml and confirm a healthy worker before this operation.
+        quiet: true
+      when: worker_operation | default('inspect') == 'verify'

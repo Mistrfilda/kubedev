@@ -5,7 +5,7 @@
 
 - name: Ensure the base and role-specific tools are installed
   ansible.builtin.apt:
-    name: "{{ pi_base_packages + (pi_primary_packages if 'primary' in group_names else []) }}"
+    name: "{{ pi_base_packages + (pi_primary_packages if 'primary' in group_names else pi_worker_packages) }}"
     state: present
     force_apt_get: true
     fail_on_autoremove: true

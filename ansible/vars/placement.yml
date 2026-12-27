@@ -1,0 +1,6 @@
+---
+primary_announcement:
+  nodeSelectors:
+    - matchLabels:
+        kubedev.io/primary: "true"
+advertisement: "{{ (pi_advertisements.stdout | from_json)['items'] | first }}"

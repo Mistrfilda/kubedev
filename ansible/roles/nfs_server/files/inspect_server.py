@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 
-def check_paths(root, config, exports, active, oauth_exports):
+def check_paths(root, config, exports, active, oauth_exports, adding=''):
     share = root / 'srv/kubedev-nfs'
     oauth = root / 'srv/kubedev-oauth'
     server_conf = root / 'etc/nfs.conf.d/kubedev.conf'
@@ -39,7 +39,11 @@ def check_paths(root, config, exports, active, oauth_exports):
         info = path.stat()
         if not path.is_file() or info.st_nlink != 1 or info.st_uid != root.stat().st_uid or info.st_mode & 0o022:
             raise ValueError('Untrusted NFS configuration')
-        if path.read_text() != expected:
+        # A retry may find one of the files already extended for this exact worker.
+        allowed = {expected}
+        if adding and path != server_conf:
+            allowed.add(re.sub(r' ' + re.escape(adding) + r'\([^)]+\)', '', expected))
+        if path.read_text() not in allowed:
             raise ValueError('NFS configuration conflict')
 
     managed = server_conf.exists() and export_conf.exists()
@@ -56,23 +60,29 @@ def check_paths(root, config, exports, active, oauth_exports):
     return oauth_conf.exists()
 
 
-def check_live(exports, client):
-    """Accept only the primary's original export and the optional read-only export."""
+def check_live(exports, clients, adding=''):
+    """Require each managed host exactly once per share, except during an interrupted expansion."""
     shares = {'/srv/kubedev-nfs': 'rw', '/srv/kubedev-oauth': 'ro'}
-    found = set()
+    found = {share: set() for share in shares}
     for line in exports.splitlines():
         share, options = line.split()
         host, _, flags = options.partition('(')
-        if share not in shares or share in found or host != client or not flags.endswith(')'):
+        if share not in shares or host in found[share] or host not in clients or not flags.endswith(')'):
             raise ValueError('Unexpected NFS client or path')
         flags = set(flags[:-1].split(','))
-        if (flags & {'ro', 'rw'} != {shares[share]} or 'no_root_squash' in flags
+        if (flags & {'ro', 'rw'} != {shares[share]}
+                or flags & {'no_root_squash', 'all_squash', 'async', 'insecure'}
+                or any(f.startswith(('anonuid=', 'anongid=')) and not f.endswith('=65534') for f in flags)
                 or not {'root_squash', 'sync', 'no_subtree_check'} <= flags):
             raise ValueError('Unexpected export options')
-        found.add(share)
-    if '/srv/kubedev-nfs' not in found:
-        raise ValueError('Missing primary export')
-    return '/srv/kubedev-oauth' in found
+        found[share].add(host)
+    required = set(clients) - {adding}
+    for path, enabled in found.items():
+        if path == '/srv/kubedev-oauth' and not enabled and len(clients) == 1:
+            continue
+        if not required <= enabled:
+            raise ValueError('Missing managed export')
+    return found
 
 
 if __name__ == '__main__':
@@ -89,14 +99,19 @@ if __name__ == '__main__':
     if service.returncode not in (0, 3, 4):
         sys.exit('Could not inspect nfs-server.service')
     active = service.returncode == 0
-    configured = check_paths(Path('/'), settings['config'], settings['exports'], active, settings['oauth'])
+    adding = settings['adding']
+    configured = check_paths(Path('/'), settings['config'], settings['exports'], active, settings['oauth'], adding)
+    if len(settings['clients']) > 1 and not (configured and active):
+        sys.exit('Expected both existing managed exports')
     if settings['check_live']:
         if not active:
             sys.exit('Expected a running NFS server')
         table = subprocess.check_output(['/usr/sbin/exportfs', '-s'], text=True)
-        exported = check_live(table, settings['client'])
+        found = check_live(table, settings['clients'], adding)
+        exported = bool(found['/srv/kubedev-oauth'])
         if exported and not configured:
             sys.exit('Unexpected active OAuth export')
         if settings['verify'] and configured != exported:
             sys.exit('Missing active OAuth export')
-        print(json.dumps({'configured': configured, 'exported': exported}))
+        print(json.dumps({'configured': configured, 'exported': exported,
+                          'missing': [path for path, clients in found.items() if adding and adding not in clients]}))

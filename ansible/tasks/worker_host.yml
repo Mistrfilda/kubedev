@@ -1,0 +1,27 @@
+---
+- name: Verify the worker role and LAN route to the primary
+  become: true
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter }}"
+      - -IB
+      - "-"
+      - "{{ worker_stage }}"
+      - "{{ ansible_host }}"
+      - "{{ primary_host.ansible_host }}"
+      - "{{ worker_cluster.boot_id | default('') }}"
+      - "{{ before_join.networks | to_json }}"
+    stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/files/worker_host.py') }}"
+  register: pi_worker_host
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  no_log: true
+
+- name: Reject unrecognized installations, incomplete joins and unreachable endpoints
+  ansible.builtin.assert:
+    that: pi_worker_host.rc == 0
+    quiet: true
+    fail_msg: >-
+      {{ pi_worker_host.stderr if pi_worker_host.stderr is match('^[A-Za-z0-9 .,:-]{1,160}$')
+         else 'Cannot verify worker state or network connectivity. Inspect both hosts before retrying.' }}

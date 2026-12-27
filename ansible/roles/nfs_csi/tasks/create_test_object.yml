@@ -2,7 +2,10 @@
 - name: "Create test {{ pi_nfs_resource.kind }} {{ pi_nfs_resource.metadata.name }}"
   ansible.builtin.command:
     argv: "{{ kubectl + ['create', '-f', '-', '-o', 'name'] }}"
-    stdin: "{{ pi_nfs_resource | to_json }}"
+    stdin: >-
+      {{ (pi_nfs_resource | combine({'spec': {'nodeSelector': {'kubernetes.io/hostname': k8s_node_name}}},
+                                   recursive=true)
+          if pi_nfs_resource.kind == 'Pod' else pi_nfs_resource) | to_json }}
 
 - name: Verify the new volume before creating either pod
   when: pi_nfs_resource.kind == 'PersistentVolumeClaim'

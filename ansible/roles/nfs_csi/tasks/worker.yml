@@ -1,0 +1,35 @@
+---
+- name: Validate the existing CSI driver and original StorageClass
+  ansible.builtin.import_tasks: inspect.yml
+
+- name: Verify the original read-only OAuth volume binding
+  ansible.builtin.import_tasks: oauth_check.yml
+
+- name: Require existing bound OAuth storage and healthy CSI resources
+  ansible.builtin.assert:
+    that:
+      - pi_nfs_installed and pi_nfs_class_exists
+      - pi_oauth_storage.results[1].stdout | length > 0
+    quiet: true
+    fail_msg: Finish the NFS installation and restore the active OAuth claim before testing workers.
+
+- name: Verify CSI readiness before exposing any storage to this node
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['-n', 'kube-system', 'rollout', 'status', item, '--timeout=90s'] }}"
+  loop: [deployment/csi-nfs-controller, daemonset/csi-nfs-node]
+  changed_when: false
+  check_mode: false
+
+- name: Confirm the NFS driver is registered on the selected worker
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['get', 'csinode', pi_nfs_membership.worker, '-o', 'jsonpath={.spec.drivers[*].name}'] }}"
+  register: worker_csi
+  changed_when: false
+  check_mode: false
+  failed_when: worker_csi.rc != 0 or 'nfs.csi.k8s.io' not in worker_csi.stdout.split()
+  no_log: true
+
+- name: Extend the managed exports after verifying existing storage
+  ansible.builtin.include_role:
+    name: nfs_server
+    tasks_from: worker.yml

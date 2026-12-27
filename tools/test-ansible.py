@@ -56,7 +56,8 @@ class AnsibleTests(unittest.TestCase):
     def test_public_example(self):
         self.check_playbook(EXAMPLE)
         for playbook in ("audit.yml", "bootstrap.yml", "apt.yml", "microk8s.yml", "primary.yml", "maintenance.yml",
-                         "site.yml", "nfs.yml", "placement.yml", "ingress-wifi.yml"):
+                         "site.yml", "nfs.yml", "placement.yml", "ingress-wifi.yml", "worker-preflight.yml",
+                         "worker.yml", "worker-verify.yml", "worker-test.yml", "worker-nfs.yml"):
             with self.subTest(playbook=playbook):
                 self.check_playbook(EXAMPLE, playbook, "--syntax-check")
 
@@ -778,6 +779,8 @@ else:
         root = self.directory / "ansible"
         tasks = root / "tasks"
         tasks.mkdir(parents=True)
+        (root / "vars").mkdir()
+        shutil.copyfile(ANSIBLE / "vars/placement.yml", root / "vars/placement.yml")
         for path in ("validate.yml", "placement.yml", "tasks/addon_settings.yml",
                      "tasks/placement_check.yml", "tasks/traefik.yml"):
             shutil.copyfile(ANSIBLE / path, root / path)

@@ -1,7 +1,7 @@
 # Working in kubedev
 
 This public repository owns the Kubernetes manifests, MariaDB and RabbitMQ image builds,
-and maintenance scripts for one ARM64 MicroK8s node. Start with the [cluster map](docs/cluster.md)
+and maintenance scripts for an ARM64 MicroK8s primary and optional workers. Start with the [cluster map](docs/cluster.md)
 for topology and the [README](README.md) for component guides. Check current manifests and
 scripts before relying on dated observations or installation examples.
 
@@ -18,6 +18,8 @@ scripts before relying on dated observations or installation examples.
   Keep the real inventory outside the checkout. Preview changes first. Preserve the
   existing MicroK8s release, MetalLB pools, registry data and ingress.
   For a replacement Pi or disk, start with the [recovery checklist](docs/raspberry-pi-recovery.md).
+  For a new [worker](docs/worker.md), verify the primary first. Authorize the join,
+  isolated test, NFS exports and Tracker placement separately. Keep invitations private.
 
 ## Local settings
 
@@ -64,6 +66,7 @@ Run the checks for the affected area from the repository root.
 | Scheduling, local storage or deployment guards | `python3 -B tools/test-placement.py` |
 | Shell | Run `bash -n FILE` for each changed script, then the relevant tests below. |
 | Ansible | `python3 -B tools/test-ansible.py` (offline with `ansible-playbook`) |
+| Worker setup | Also run `python3 -B tools/test-worker.py`, `python3 -B tools/test-worker-cluster.py`, `python3 -B tools/test-worker-smoke.py` and the placement and NFS tests. |
 | Traefik, MetalLB or Wi-Fi | Run the Ansible and placement tests. Follow the [ingress checks](docs/ingress.md) and preserve the dedicated address, DNS and NodePorts. |
 | NFS | Also run `python3 -B tools/test-nfs.py` with Mike Farah's yq v4. |
 | MariaDB build, deploy or upgrade | `python3 -B tools/test-mariadb-upgrade.py` |

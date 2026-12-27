@@ -1,0 +1,48 @@
+---
+- name: Verify the selected member before testing
+  ansible.builtin.import_playbook: worker-verify.yml
+
+- name: Exercise one worker from the primary
+  hosts: primary
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Require this run's verification and an explicit worker alias for writes
+      ansible.builtin.assert:
+        that:
+          - hostvars['localhost'].pi_worker_verified | default(false)
+          - pi_worker in groups.get('workers', [])
+          - pi_test_worker == pi_worker if pi_test_worker is defined else ansible_check_mode
+        quiet: true
+        fail_msg: Verify both hosts and preview with --check. Set pi_test_worker to the selected pi_worker to run.
+
+    - name: Check the images or run the isolated worker test and clean up
+      vars:
+        gotenberg: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../deployment/gotenberg-deployment.yaml') | from_yaml }}"
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_python_interpreter }}"
+          - -IB
+          - "-"
+          - "{{ '--check' if ansible_check_mode else '--run' }}"
+          - "{{ k8s_context }}"
+          - "{{ k8s_node_name }}"
+          - "{{ hostvars[pi_worker].k8s_node_name }}"
+          - "{{ pi_registry }}"
+          - "{{ gotenberg.spec.template.spec.containers[0].image }}"
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/files/worker_test.py') }}"
+      register: pi_worker_smoke
+      when:
+        - hostvars['localhost'].pi_worker_verified | default(false)
+        - pi_worker in groups.get('workers', [])
+        - ansible_check_mode or pi_test_worker | default('') == pi_worker
+      no_log: true
+      failed_when: false
+      changed_when: not ansible_check_mode
+      check_mode: false
+
+    - name: Report only the test stage and cleanup result
+      ansible.builtin.assert:
+        that: pi_worker_smoke.rc | default(1) == 0
+        fail_msg: "{{ pi_worker_smoke.stdout | default('Worker test could not run.', true) }}"
+        success_msg: "{{ pi_worker_smoke.stdout | default('') }}"

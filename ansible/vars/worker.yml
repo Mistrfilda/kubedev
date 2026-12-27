@@ -1,0 +1,5 @@
+---
+primary_alias: "{{ groups.primary[0] }}"
+primary_host: "{{ hostvars[primary_alias] }}"
+before_join: "{{ primary_host.pi_worker_before }}"
+microk8s: /snap/bin/microk8s

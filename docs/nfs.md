@@ -1,9 +1,10 @@
-# Test NFS on the primary Pi
+# NFS on the primary Pi and verified workers
 
 The [NFS play](../ansible/nfs.yml) prepares a separate NFSv4 export on the primary's
 NVMe drive. It never exports the MicroK8s hostpath tree or changes an application claim.
 The [smoke test](../storage/nfs-smoke.yaml) uses a new namespace, one `ReadWriteMany`
-PVC and two pods. This stage targets the current **single-node** cluster.
+PVC and two pods on the primary. Use the [worker test](#verify-a-worker)
+for cross-node access. Neither test writes to application PVCs.
 
 **Verified on 26 December 2026.** The writer and read-only reader both succeeded
 on the primary. After inspection, we removed the two pods, test PVC, namespace,
@@ -71,7 +72,7 @@ ansible-playbook -i "$inventory" ansible/nfs.yml -e pi_prepare_oauth_nfs=pi_a
 
 The [server tasks](../ansible/roles/nfs_server/tasks/oauth.yml) prepare
 `/srv/kubedev-oauth` with owner `33:33`, mode `0700` and `ro,root_squash`
-for the primary only. The [static PV](../ansible/roles/nfs_csi/tasks/oauth.yml)
+initially for the primary only. The [static PV](../ansible/roles/nfs_csi/tasks/oauth.yml)
 uses native NFSv4.1 and reserves `my-pt-oauth-nfs-pv` for
 [`default/my-pt-oauth-nfs`](../volumes/my-portfolio-tracker-oauth-nfs-pvc.yaml)
 with `ReadOnlyMany`, `Retain` and no StorageClass. The play does not copy keys.
@@ -108,6 +109,56 @@ leaves the PV and backing files in place. Before removing the released PV, match
 its claim UID and subdirectory to the recorded values. Remove only the known
 `kubedev-nfs-smoke` marker and its empty directory. Stop if anything else is present.
 
-Before adding another node, extend the export allowlist and install the worker client.
-After the join, test a writer and reader on separate nodes before scheduling any
-NFS-backed workloads on the worker. NFS on the same drive does not provide a second copy.
+## Verify a worker
+
+Finish the [worker join and network test](worker.md) first. The worker needs
+`nfs-common`, a stable private IPv4 address and the CSI node driver. The primary
+must already serve both managed exports and have the expected bound OAuth PV.
+Only grant access to trusted machines. NFS trusts numeric user and group IDs,
+so a host administrator can impersonate PHP even with `root_squash`.
+
+Run the [worker NFS play](../ansible/worker-nfs.yml) for one worker at a time.
+Do not edit exports or run other storage or membership operations in parallel.
+Replace `pi_b` with that worker's private inventory alias.
+
+```bash
+ansible-playbook -i "$inventory" ansible/worker-nfs.yml --check -e pi_worker=pi_b
+ansible-playbook -i "$inventory" ansible/worker-nfs.yml -e pi_worker=pi_b -e pi_prepare_worker_nfs=pi_b
+```
+
+The preview validates membership, driver readiness and existing exports.
+It cannot exercise the mounts. The apply adds just the selected node IP to
+the writable and read-only exports, preserving `root_squash` and previous
+clients. It activates missing entries without restarting NFS. Both plays
+reject unexpected membership or custom export tables. Keep every joined
+worker in the private inventory, including workers without storage access.
+
+The [probe](../ansible/files/worker_nfs_probe.py) creates a uniquely named
+`kubedev-nfs-<token>` namespace and an RWX claim named `roundtrip`. It checks
+the new PV against the claim UID, CSI server, share, subdirectory and retention
+policy before three pods exchange synthetic files.
+
+1. The primary creates test directories and writes a marker as PHP.
+2. The worker reads and responds as PHP (`33:33`), writes as Nginx (`101:101`)
+   and reads as Morris (`100:100`). PHP separately checks a read-only mount of
+   the original OAuth export. It inspects mount flags, file types, ownership,
+   modes, size and readability without opening or copying keys.
+3. The primary verifies both responses and removes only the synthetic files.
+   The probe checks the namespace and released PV identities before deletion.
+   The primary removes the empty test directory with `rmdir`.
+
+This tests application identities on scratch storage. It does not validate
+the ACLs of production files or perform an OAuth login. Success records the
+worker's UID and IP in the `kubedev.io/nfs-verified` node annotation. Reruns
+preserve the existing clients and skip the completed test. To allow new
+Tracker pods, follow the [separate scheduling opt-in](worker.md#verify-nfs-separately).
+It repeats the probe before first granting the label.
+
+If interrupted, inspect the reported namespace, retained PV and directory.
+Use the [retirement checks](#inspect-the-results) with the actual test names.
+An interrupted apply may leave NFS access active without authorization for
+Tracker. After checking the worker identity, repeat the same worker play to
+finish the expansion. The primary-only play refuses partial changes. A
+changed UID, address or missing client needs manual review. Retire access to
+both exports before reassigning an IP. No play removes existing clients.
+NFS on the primary drive still provides no second copy.

@@ -1,0 +1,23 @@
+---
+- name: Require an existing worker in the expected cluster
+  ansible.builtin.import_playbook: worker-preflight.yml
+  vars:
+    worker_operation: verify
+
+- name: Match the inventory, API and running worker
+  hosts: workers
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  vars_files: [vars/worker.yml]
+  tasks:
+    - ansible.builtin.import_tasks: tasks/worker_target.yml
+    - name: Require the selected worker to be a healthy member
+      ansible.builtin.assert:
+        that: before_join.member
+        quiet: true
+    - name: Record successful verification for this run
+      ansible.builtin.set_fact:
+        pi_worker_verified: true
+      delegate_to: localhost
+      delegate_facts: true

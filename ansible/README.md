@@ -53,7 +53,7 @@ Run the standalone audit once the checkout and MicroK8s are in place. Apply
 first application deployment. The first registry selector change restarts it. Keep the
 [private downloader](../docs/ansible.md#prepare-host-maintenance) outside Git and link
 it into `ansible/private-scripts/`. A missing local copy leaves the remote file alone.
-The [NFS play](../docs/nfs.md) targets the single-node cluster. Base installation,
+The [NFS play](../docs/nfs.md) manages storage on the primary. Base installation,
 the one-off read/write test and the [read-only OAuth export](../docs/nfs.md#prepare-the-oauth-export)
 have separate opt-ins. The play never copies OAuth keys.
 
@@ -61,6 +61,20 @@ Reserve a dedicated `pi_metallb_ip` outside DHCP and all node addresses.
 `placement.yml` restricts the default MetalLB announcement to the labeled
 primary. Repeat its preview and expect `changed=0`. See the [ingress guide](../docs/ingress.md)
 for LAN checks and the optional Wi-Fi workaround.
+
+## Add a worker
+
+Check the primary now, even with no worker in inventory.
+
+```bash
+inventory="$HOME/.config/kubedev/inventory.yml"
+ansible-playbook -i "$inventory" ansible/worker-preflight.yml --check
+```
+
+Once the new Pi has SSH access and a stable address, follow the
+[worker guide](../docs/worker.md) for inventory, worker-only enrollment,
+the registry and Gotenberg test, and NFS verification. Each change targets
+one worker alias. Enabling Tracker scheduling takes a separate opt-in.
 
 ## Debian package updates
 

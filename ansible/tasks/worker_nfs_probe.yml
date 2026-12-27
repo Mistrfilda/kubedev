@@ -1,0 +1,94 @@
+---
+- name: Test the actual worker before verification or its first Tracker label
+  when: not pi_nfs_membership.verified or (pi_enable_tracker_nfs is defined and not pi_nfs_membership.labeled)
+  block:
+    - name: Describe the isolated test without creating any Kubernetes resources
+      ansible.builtin.debug:
+        msg: Would verify writes across the two nodes and read-only OAuth metadata before recording access.
+      changed_when: true
+      when: ansible_check_mode
+
+    - name: Run the isolated RWX probe with the pinned smoke-test image
+      vars:
+        smoke: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../storage/nfs-smoke.yaml') | from_yaml_all | list }}"
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_python_interpreter }}"
+          - -IB
+          - "-"
+          - "{{ k8s_context }}"
+          - "{{ k8s_node_name }}"
+          - "{{ pi_nfs_membership.worker }}"
+          - "{{ ansible_host }}"
+          - "{{ smoke[2].spec.containers[0].image }}"
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/files/worker_nfs_probe.py') }}"
+      no_log: true
+      register: nfs_probe
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Require a successful round trip and cleanup of the verified test PV
+      ansible.builtin.assert:
+        that:
+          - nfs_probe.rc == 0
+          - nfs_probe.stdout is match('^pvc-[a-f0-9-]{36}$')
+        fail_msg: >-
+          {{ nfs_probe.stderr if nfs_probe.stderr is match('^Check kubedev-nfs-[a-f0-9]{20} after failure during [a-z ]+\.$')
+             else 'Worker NFS probe failed. Inspect only the isolated test resources before retrying.' }}
+        quiet: true
+      when: not ansible_check_mode
+
+    - name: Remove only this run's empty retained directory
+      ansible.builtin.command:
+        argv: [rmdir, --, "/srv/kubedev-nfs/{{ nfs_probe.stdout }}"]
+      become: true
+      when: not ansible_check_mode
+
+    - name: Recheck membership and refuse a replaced node before authorizing it
+      vars:
+        nfs_target: "{{ nfs_current_node.stdout | from_json }}"
+      block:
+        - name: Read the current worker identity
+          ansible.builtin.command:
+            argv: "{{ kubectl + ['get', 'node', pi_nfs_membership.worker, '-o', 'json'] }}"
+          check_mode: false
+          changed_when: false
+          register: nfs_current_node
+          no_log: true
+
+        - name: Require the same Ready worker and selected IPv4 address
+          ansible.builtin.assert:
+            that:
+              - nfs_target.metadata.uid == pi_nfs_membership.uid
+              - nfs_target.metadata.deletionTimestamp is undefined and not nfs_target.spec.unschedulable | default(false)
+              - nfs_target.metadata.labels['kubernetes.io/hostname'] == pi_nfs_membership.worker
+              - nfs_target.metadata.labels['node.kubernetes.io/microk8s-worker'] == 'microk8s-worker'
+              - "'kubedev.io/tracker-nfs' not in nfs_target.metadata.labels"
+              - "'kubedev.io/primary' not in nfs_target.metadata.labels"
+              - >-
+                nfs_target.status.addresses | selectattr('type', 'equalto', 'InternalIP') | map(attribute='address') | list
+                == [pi_nfs_membership.ip]
+              - >-
+                nfs_target.status.conditions | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | list
+                == ['True']
+            quiet: true
+            fail_msg: Worker identity changed during the test. Verify membership before retrying.
+
+        - name: Record the verified UID and IP, optionally permitting Tracker scheduling
+          vars:
+            proof: "{{ pi_nfs_membership.uid ~ ':' ~ pi_nfs_membership.ip }}"
+            labels: "{{ {'kubedev.io/tracker-nfs': 'true'} if pi_enable_tracker_nfs is defined else {} }}"
+            patch:
+              metadata:
+                uid: "{{ pi_nfs_membership.uid }}"
+                resourceVersion: "{{ nfs_target.metadata.resourceVersion }}"
+                annotations:
+                  kubedev.io/nfs-verified: "{{ proof }}"
+                labels: "{{ labels }}"
+          ansible.builtin.command:
+            argv: >-
+              {{ kubectl + ['patch', 'node', pi_nfs_membership.worker, '--type=merge', '-p', patch | to_json]
+                 + (['--dry-run=server'] if ansible_check_mode else []) }}
+          changed_when: true
+          check_mode: false
+          no_log: true

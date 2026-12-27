@@ -1,0 +1,155 @@
+# Add a MicroK8s worker
+
+The primary keeps the control plane, local disks, registry and NFS server.
+Join one Pi at a time. The primary preflight has run on the current cluster.
+The join and cross-node tests still need a second Pi. Track that rehearsal
+in the [roadmap](ansible.md#roadmap).
+
+## Before the worker arrives
+
+Run these commands from the repository root on the Mac with `ansible-core`
+2.19+ and the [private inventory](ansible.md#inventory-and-ownership). Leave
+`workers.hosts` empty until the new Pi has a stable address. Omit `--limit`
+throughout this guide so the local and primary checks can run.
+
+```bash
+inventory="$HOME/.config/kubedev/inventory.yml"
+ansible-playbook -i "$inventory" ansible/worker-preflight.yml --check
+```
+
+This [read-only preflight](../ansible/worker-preflight.yml) checks the
+primary, MicroK8s channel, [placement](ansible.md#workload-placement), registry
+volume, Traefik, MetalLB, Calico, cluster networks and workload selectors.
+Resolve any pending placement changes on the primary first. Also review
+[network access](ansible.md#before-admitting-the-first-worker), including
+NodePorts that may become reachable through the new Pi.
+
+## Prepare the OS and inventory
+
+1. Follow [first boot and SSH](ansible.md#first-boot-and-ssh-access) on a clean
+   64-bit Debian or Raspberry Pi OS installation. Set a unique short hostname,
+   verify the SSH host key and confirm key-based login. Use Python 3.11+ with
+   `python3-apt`, cgroup v2, a time service and the Pi firmware partition at
+   `/boot/firmware`. Check `sudo -n true` and refresh the worker's package
+   indexes with `sudo apt-get update`. Ansible uses sudo even for some checks.
+2. Reserve a stable private IPv4 address on the same LAN as the primary. Use
+   numeric addresses for both SSH targets and set the shared `pi_registry` to
+   the primary IPv4 address followed by `:32000`. Keep `pi_metallb_ip` separate.
+   The worker must reach the primary directly on TCP 25000, 16443 and 32000.
+   Allow the primary to reach the worker kubelet on TCP 10250. Check the
+   [MicroK8s network requirements](https://canonical.com/microk8s/docs/ports)
+   and NFS access between trusted nodes.
+3. In the private copy of [inventory.example.yml](../ansible/inventory.example.yml),
+   add the worker under `all.children.pi_cluster.children.workers.hosts`.
+   Replace the placeholders below. Keep the primary checkout, context,
+   downloader and Wi-Fi settings on the primary only.
+
+```yaml
+workers:
+  hosts:
+    pi_b:
+      ansible_host: "<worker-private-ipv4>"
+      ansible_user: "<worker-ssh-user>"
+      k8s_node_name: "<worker-short-hostname>"
+```
+
+## Preview and join
+
+Set `worker` to the inventory alias. The commands below reuse these shell
+variables. Review each preview before running the corresponding apply.
+
+```bash
+worker=pi_b
+ansible-playbook -i "$inventory" ansible/worker.yml -e "pi_worker=$worker" --check
+```
+
+[worker.yml](../ansible/worker.yml) runs the primary preflight again and
+checks the selected Pi's identity, route, subnet, registry and local snap
+state. A clean-host preview can stop at missing prerequisites. It never
+requests an invitation.
+
+```bash
+ansible-playbook -i "$inventory" ansible/worker.yml -e "pi_worker=$worker" -e "pi_join_worker=$worker"
+```
+
+The apply installs base packages and the NFS client, checks the clock and
+configures memory cgroups. **If it stops for boot changes**, reboot only the
+worker manually. Wait for SSH and repeat the same preview and apply. The
+play installs MicroK8s on the primary's release channel and configures the
+registry client. It leaves cluster administration, add-ons, the deployment
+checkout, cron jobs and backups on the primary. It does not add the worker
+SSH user to the `microk8s` group.
+
+Only a snap installed in this run can receive a new invitation. The play
+requests a [single-use token](https://canonical.com/microk8s/docs/command-reference)
+on the primary, selects its LAN endpoint with the certificate fingerprint,
+and joins with [`--worker`](https://canonical.com/microk8s/docs/clustering).
+Invitation tasks suppress output. An unused token has no time expiry. Never
+paste the join command or token into inventory, logs or support requests.
+
+## Verify membership and network access
+
+```bash
+ansible-playbook -i "$inventory" ansible/worker-verify.yml -e "pi_worker=$worker" --check
+ansible-playbook -i "$inventory" ansible/worker.yml -e "pi_worker=$worker" --check
+```
+
+The [verification play](../ansible/worker-verify.yml) matches the primary's
+Ready worker record with the host's address, boot ID and local worker state.
+A healthy repeat of `worker.yml` skips the invitation and join. Expect
+`changed=0` once the host configuration has converged.
+
+Next, run the [isolated registry and Gotenberg test](worker-test.md) while
+Tracker is stable. A fresh test namespace is created and removed on each
+authorized run.
+
+```bash
+ansible-playbook -i "$inventory" ansible/worker-test.yml -e "pi_worker=$worker" --check
+ansible-playbook -i "$inventory" ansible/worker-test.yml -e "pi_worker=$worker" -e "pi_test_worker=$worker"
+```
+
+A joined worker can receive unconstrained pods immediately. The test does
+not move existing workloads. Tracker still requires its own placement label.
+
+## Verify NFS separately
+
+Review the [NFS procedure](nfs.md#verify-a-worker) first. Only grant access to
+a trusted Pi. The next apply extends both managed exports to this worker.
+It checks cross-node access with disposable storage and verifies the read-only
+OAuth mount without reading keys. It records `kubedev.io/nfs-verified` on
+the node, tied to its UID and IP. A replacement node needs a new check.
+
+```bash
+ansible-playbook -i "$inventory" ansible/worker-nfs.yml -e "pi_worker=$worker" --check
+ansible-playbook -i "$inventory" ansible/worker-nfs.yml -e "pi_worker=$worker" -e "pi_prepare_worker_nfs=$worker"
+```
+
+**Stop here to keep Tracker on the primary.** Before allowing Tracker on
+the worker, ensure the primary's deployment checkout includes the updated
+[placement guard](../scripts/check-placement.py). The old guard rejects any
+worker with the Tracker label. Both the label preview and apply stop before
+changing exports if the script differs from the one on the Mac. Update the
+primary checkout separately.
+
+The following optional step repeats the probe before first granting
+`kubedev.io/tracker-nfs=true`. That label makes the worker eligible for
+**all** pods matching it, including new Tracker jobs and replacement web pods.
+It does not start a scraping job or force a rollout.
+
+```bash
+ansible-playbook -i "$inventory" ansible/worker-nfs.yml -e "pi_worker=$worker" \
+  -e "pi_prepare_worker_nfs=$worker" -e "pi_enable_tracker_nfs=$worker" --check
+ansible-playbook -i "$inventory" ansible/worker-nfs.yml -e "pi_worker=$worker" \
+  -e "pi_prepare_worker_nfs=$worker" -e "pi_enable_tracker_nfs=$worker"
+```
+
+## Interrupted joins and removal
+
+On a mismatch or interrupted join, stop and inspect membership on the primary
+and the snap state on the selected worker. A standalone installation, stale
+node or partial join needs manual review. Check for an unused invitation on
+the primary before requesting another. Use the read-only verification play
+when the worker appears Ready. The playbooks never reset a node automatically.
+
+To retire a worker, follow the [manual removal steps](ansible.md#joining-testing-and-removing-a-worker).
+Removing a host from inventory alone neither evicts pods nor revokes NFS access.

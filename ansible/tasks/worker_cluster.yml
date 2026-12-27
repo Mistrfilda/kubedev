@@ -1,0 +1,36 @@
+---
+# Also run this from the worker play after a join. Only the primary queries Kubernetes.
+- name: Inspect cluster membership, networking and application selectors
+  vars:
+    main: "{{ hostvars[primary_alias] }}"
+  ansible.builtin.command:
+    argv:
+      - "{{ main.ansible_python_interpreter }}"
+      - -IB
+      - "-"
+      - "{{ main.k8s_context }}"
+      - "{{ main.k8s_node_name }}"
+      - "{{ main.ansible_host }}"
+      - "{{ hostvars[pi_worker].k8s_node_name if pi_worker is defined else '-' }}"
+      - "{{ hostvars[pi_worker].ansible_host if pi_worker is defined else '-' }}"
+      - /snap/bin/microk8s
+    stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/files/worker_cluster.py') }}"
+  delegate_to: "{{ primary_alias }}"
+  register: pi_cluster_probe
+  changed_when: false
+  check_mode: false
+  no_log: true
+  failed_when: false
+  until: >-
+    not (wait_for_worker | default(false)) or
+    (pi_cluster_probe.rc == 0 and (pi_cluster_probe.stdout | from_json).member)
+  retries: "{{ 18 if wait_for_worker | default(false) else 0 }}"
+  delay: 5
+
+- name: Stop if the primary or the selected node does not match the inventory
+  ansible.builtin.assert:
+    that: pi_cluster_probe.rc == 0
+    fail_msg: >-
+      {{ pi_cluster_probe.stderr if pi_cluster_probe.stderr is match('^[A-Za-z0-9 .:-]{1,160}$')
+         else 'Cannot confirm worker membership or cluster readiness. Inspect both nodes before retrying.' }}
+    quiet: true

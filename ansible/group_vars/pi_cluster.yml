@@ -13,4 +13,6 @@ pi_primary_packages:
   - cron
   - git
   - jq
+pi_worker_packages:
+  - nfs-common
 pi_microk8s_channel: 1.36/stable

@@ -1,6 +1,6 @@
 ---
 name: raspberry-pi-ansible
-description: Prepare, inspect or update the Raspberry Pi host using this repository's Ansible playbooks. Use for inventory, first boot, provisioning, APT upgrades and host cron jobs, or when changing and testing these playbooks.
+description: Prepare, inspect or update Raspberry Pi hosts using this repository's Ansible playbooks. Use for inventory, first boot, primary provisioning, worker joins and verification, APT upgrades and host cron jobs, or when changing and testing these playbooks.
 ---
 
 # Raspberry Pi host automation
@@ -21,6 +21,10 @@ inventory outside the checkout. The Tracker version updater can rewrite ignored 
   For an authorized apply use `pi_prepare_primary` with the exact primary alias.
   After a requested manual reboot repeat the same command, then preview again.
   Look for the final audit as well as `changed=0`.
+- **Worker.** Follow the [worker guide](../../../docs/worker.md) for one Pi at a
+  time. Preview `worker-preflight.yml` on the primary first. Never print or save
+  invitations. Inspect partial joins before retrying. Run the isolated network
+  test before extending NFS. Only enable Tracker scheduling with explicit approval.
 - **OS packages.** Use [apt.yml](../../../docs/ansible.md#update-debian-packages)
   separately. A preview uses existing indexes. A refresh writes indexes, and an
   upgrade may restart services. Keep Snap refreshes and MicroK8s upgrades separate.
@@ -40,10 +44,11 @@ inventory outside the checkout. The Tracker version updater can rewrite ignored 
 ## Run and verify
 
 - Keep the localhost validation play in the run. Omitting it with `--limit` breaks
-  the identity checks. Hosts listed under `workers` are inventory entries only.
+  the identity checks. Select a worker with `pi_worker` and the exact inventory alias.
 - Preview the narrowest applicable play before an authorized change. If a run fails,
   inspect the completed stages before retrying. Verify the node and affected services
   afterwards. Report predicted changes separately from applied ones.
 - Test changes offline with `python3 -B tools/test-ansible.py`. Use simulated commands
   for writes, reboot boundaries and partial runs. Keep the standalone plays and
-  [combined setup](../../../docs/ansible.md#prepare-the-primary) consistent.
+  [combined setup](../../../docs/ansible.md#prepare-the-primary) consistent. For
+  worker changes run the [additional offline tests](../../../AGENTS.md#local-checks).

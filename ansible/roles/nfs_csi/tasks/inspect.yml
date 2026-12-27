@@ -1,9 +1,11 @@
 ---
-- name: Check for a single node before deploying a cluster-wide CSI DaemonSet
+- name: Reject any membership change since inspecting the NFS clients
   ansible.builtin.command:
     argv: "{{ kubectl + ['get', 'nodes', '-o', 'name'] }}"
   register: pi_nfs_nodes
-  failed_when: pi_nfs_nodes.rc != 0 or pi_nfs_nodes.stdout_lines != ['node/' ~ k8s_node_name]
+  failed_when: >-
+    pi_nfs_nodes.rc != 0 or
+    pi_nfs_nodes.stdout_lines | sort != (pi_nfs_membership.nodes | default(['node/' ~ k8s_node_name]))
   changed_when: false
   check_mode: false
   no_log: true
@@ -52,6 +54,7 @@
       - not pi_nfs_installed or releases[0].status == 'deployed'
       - not pi_nfs_installed or releases[0].chart == 'csi-driver-nfs-' ~ pi_nfs_chart
       - not pi_nfs_class_exists or pi_nfs_installed
+      - pi_nfs_nodes.stdout_lines | length == 1 or (pi_nfs_installed and pi_nfs_class_exists)
       - (pi_test_nfs is undefined and pi_prepare_oauth_nfs is undefined) or (pi_nfs_installed and pi_nfs_class_exists)
     fail_msg: Inspect the existing NFS driver and StorageClass. Complete preparation before running the smoke test.
     quiet: true

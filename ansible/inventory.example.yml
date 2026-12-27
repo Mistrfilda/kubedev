@@ -19,3 +19,9 @@ all:
               # pi_metallb_wifi_interface: wlanX  # Optional MetalLB Wi-Fi workaround
         workers:
           hosts: {}
+          # Replace "hosts: {}" with the mapping below on the Mac.
+          # hosts:
+          #   pi_b:
+          #     ansible_host: node-b.example.invalid
+          #     ansible_user: operator
+          #     k8s_node_name: node-b

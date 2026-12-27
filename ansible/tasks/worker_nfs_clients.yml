@@ -1,0 +1,44 @@
+---
+- name: Read node identities and prior NFS verifications
+  ansible.builtin.command:
+    argv: "{{ kubectl + ['get', 'nodes', '-o', 'json'] }}"
+  register: nfs_members
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Derive exact NFS clients from the inventory and node UID and IP pairs
+  vars:
+    workers: "{{ groups.get('workers', []) }}"
+    settings:
+      primary: "{{ k8s_node_name }}"
+      address: "{{ ansible_host }}"
+      workers: >-
+        {{ dict((workers | map('extract', hostvars, 'k8s_node_name'))
+                | zip(workers | map('extract', hostvars, 'ansible_host'))) }}
+      selected: "{{ hostvars[pi_worker].k8s_node_name if pi_worker is defined else '' }}"
+      nodes: "{{ (nfs_members.stdout | from_json)['items'] }}"
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_python_interpreter }}"
+      - -IB
+      - -c
+      - "{{ lookup('ansible.builtin.file', playbook_dir ~ '/files/worker_nfs_clients.py') }}"
+    stdin: "{{ settings | to_json }}"
+  register: nfs_verified_nodes
+  changed_when: false
+  check_mode: false
+  no_log: true
+  failed_when: false
+
+- name: Stop before changing storage for stale or unexpected cluster members
+  ansible.builtin.assert:
+    that: nfs_verified_nodes.rc == 0
+    fail_msg: Check inventory IPv4 addresses, worker identity, primary label and prior NFS verifications.
+    quiet: true
+
+- name: Keep the verified client list private
+  ansible.builtin.set_fact:
+    pi_nfs_membership: "{{ nfs_verified_nodes.stdout | from_json }}"
+    pi_nfs_clients: "{{ (nfs_verified_nodes.stdout | from_json).clients }}"
+  no_log: true

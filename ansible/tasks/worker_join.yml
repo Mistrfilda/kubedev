@@ -1,0 +1,82 @@
+---
+- name: Refuse to join any pre-existing standalone cluster
+  ansible.builtin.assert:
+    that:
+      - pi_snap_install is changed
+      - pi_join_worker == inventory_hostname and pi_worker == inventory_hostname
+      - not before_join.member and not ansible_check_mode
+    quiet: true
+
+- name: Wait for the newly installed standalone snap
+  ansible.builtin.command:
+    argv: [timeout, "180", "{{ microk8s }}", status, --wait-ready]
+  become: true
+  changed_when: false
+  no_log: true
+
+- name: Require the fresh snap to support worker-only membership
+  ansible.builtin.import_tasks: worker_host.yml
+  vars:
+    worker_stage: fresh
+    worker_cluster: "{{ before_join }}"
+
+- name: Recheck membership just before requesting an invitation
+  ansible.builtin.import_tasks: worker_cluster.yml
+
+- name: Reject a replaced primary or a new conflicting member
+  ansible.builtin.assert:
+    that:
+      - (pi_cluster_probe.stdout | from_json).primary_uid == before_join.primary_uid
+      - not (pi_cluster_probe.stdout | from_json).member
+    quiet: true
+
+- name: Enroll this worker once using the primary LAN endpoint
+  vars:
+    endpoint: "{{ primary_host.ansible_host | regex_escape }}:25000"
+    connections: >-
+      {{ (pi_invitation.stdout | from_json).urls
+         | select('match', '^' ~ endpoint ~ '/[a-f0-9]{32}/[a-f0-9]{12}$') | list }}
+  no_log: true
+  diff: false
+  block:
+    - name: Request one single-use invitation on the primary
+      ansible.builtin.command:
+        argv: ["{{ microk8s }}", add-node, --token-ttl, "-1", --format, json]
+      delegate_to: "{{ primary_alias }}"
+      register: pi_invitation
+      changed_when: true
+
+    - name: Require one matching invitation including the certificate fingerprint
+      ansible.builtin.assert:
+        that: connections | length == 1
+        quiet: true
+
+    - name: Join as a worker with certificate verification enabled
+      ansible.builtin.command:
+        argv: ["{{ microk8s }}", join, "{{ connections | first }}", --worker]
+        expand_argument_vars: false
+      become: true
+      changed_when: true
+  rescue:
+    - name: Stop on an interrupted join without issuing another invitation
+      ansible.builtin.fail:
+        msg: Inspect membership on both Pis and any unused invitation on the primary before retrying.
+      no_log: false
+
+- name: Wait for this worker to be Ready with Calico on the same primary
+  ansible.builtin.import_tasks: worker_cluster.yml
+  vars:
+    wait_for_worker: true
+
+- name: Match the current cluster identity after enrollment
+  ansible.builtin.assert:
+    that:
+      - (pi_cluster_probe.stdout | from_json).primary_uid == before_join.primary_uid
+      - (pi_cluster_probe.stdout | from_json).member
+    quiet: true
+
+- name: Check the worker role and the registered boot ID after joining
+  ansible.builtin.import_tasks: worker_host.yml
+  vars:
+    worker_cluster: "{{ pi_cluster_probe.stdout | from_json }}"
+    worker_stage: member

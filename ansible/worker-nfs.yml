@@ -1,0 +1,60 @@
+---
+- name: Verify the selected worker before considering any storage changes
+  ansible.builtin.import_playbook: worker-verify.yml
+
+- name: Extend both managed exports and test one verified worker
+  hosts: primary
+  gather_facts: false
+  become: false
+  vars:
+    microk8s: /snap/bin/microk8s
+    kubectl: ["{{ microk8s }}", kubectl, "--context={{ k8s_context }}", --request-timeout=15s]
+  pre_tasks:
+    - name: Require this run's worker checks and explicit storage and placement selections
+      ansible.builtin.assert:
+        that:
+          - hostvars['localhost'].pi_worker_verified | default(false)
+          - pi_worker in groups.get('workers', [])
+          - pi_prepare_worker_nfs == pi_worker if pi_prepare_worker_nfs is defined else ansible_check_mode
+          - pi_enable_tracker_nfs is undefined or (pi_enable_tracker_nfs == pi_worker and pi_prepare_worker_nfs is defined)
+          - pi_prepare_nfs is undefined and pi_prepare_oauth_nfs is undefined and pi_test_nfs is undefined
+          - pi_nfs_clients is undefined and pi_nfs_membership is undefined
+        fail_msg: Preview worker NFS first. Select the verified worker separately for storage and Tracker scheduling.
+        quiet: true
+
+    - name: Confirm the active cluster and derive exact clients
+      ansible.builtin.import_tasks: tasks/cluster_identity.yml
+
+    - name: Prevent an older deployment guard from blocking subsequent Tracker releases
+      when: pi_enable_tracker_nfs is defined
+      block:
+        - name: Inspect the placement guard used by releases on the primary
+          ansible.builtin.stat:
+            path: "{{ kubedev_checkout }}/scripts/check-placement.py"
+            checksum_algorithm: sha256
+            get_mime: false
+            get_attributes: false
+          register: deployed_guard
+          no_log: true
+
+        - name: Require matching placement checks before authorizing Tracker pods
+          ansible.builtin.assert:
+            that:
+              - deployed_guard.stat.isreg | default(false)
+              - >-
+                deployed_guard.stat.checksum ==
+                lookup('ansible.builtin.file', playbook_dir ~ '/../scripts/check-placement.py', rstrip=false) | hash('sha256')
+            quiet: true
+            fail_msg: Update scripts/check-placement.py in the primary checkout to match the controller before enabling Tracker.
+
+    - name: Preserve previously verified clients and select only this worker
+      ansible.builtin.import_tasks: tasks/worker_nfs_clients.yml
+
+  tasks:
+    - name: Verify the existing storage installation and extend its allowlist
+      ansible.builtin.include_role:
+        name: nfs_csi
+        tasks_from: worker.yml
+
+    - name: Test cross-node access before authorizing any Tracker scheduling
+      ansible.builtin.import_tasks: tasks/worker_nfs_probe.yml

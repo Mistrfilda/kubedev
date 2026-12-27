@@ -5,7 +5,8 @@
       config: "{{ pi_nfs_server_config }}"
       exports: "{{ pi_nfs_export_config }}"
       oauth: "{{ pi_oauth_export_config }}"
-      client: "{{ ansible_host }}"
+      clients: "{{ pi_nfs_clients }}"
+      adding: "{{ pi_nfs_membership.ip if (pi_nfs_expanding | default(false)) and not pi_nfs_membership.verified else '' }}"
       check_live: "{{ pi_nfs_check_live | default(false) }}"
       verify: "{{ pi_nfs_verify | default(false) }}"
   ansible.builtin.command:

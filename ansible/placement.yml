@@ -6,14 +6,10 @@
   hosts: primary
   gather_facts: false
   become: false
+  vars_files: [vars/placement.yml]
   vars:
     microk8s: /snap/bin/microk8s
     kubectl: ["{{ microk8s }}", kubectl, "--context={{ k8s_context }}", --request-timeout=15s]
-    primary_announcement:
-      nodeSelectors:
-        - matchLabels:
-            kubedev.io/primary: "true"
-    advertisement: "{{ (pi_advertisements.stdout | from_json)['items'] | first }}"
   pre_tasks:
     - name: Require a preview or an explicit primary alias
       ansible.builtin.assert:

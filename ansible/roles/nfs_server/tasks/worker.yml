@@ -1,0 +1,39 @@
+---
+- name: Require both managed exports and allow only this worker to be missing
+  ansible.builtin.import_tasks: inspect.yml
+  vars:
+    pi_nfs_expanding: true
+    pi_nfs_check_live: true
+    pi_nfs_verify: true
+
+- name: Preserve all existing clients when adding the selected IP to the two export files
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - {content: "{{ pi_nfs_export_config }}", dest: /etc/exports.d/kubedev.exports}
+    - {content: "{{ pi_oauth_export_config }}", dest: /etc/exports.d/kubedev-oauth.exports}
+  become: true
+  no_log: true
+  diff: false
+
+- name: Activate just the missing client entries without restarting NFS
+  vars:
+    options:
+      /srv/kubedev-nfs: "{{ pi_nfs_export_options }}"
+      /srv/kubedev-oauth: "{{ pi_oauth_export_options }}"
+  ansible.builtin.command:
+    argv: [/usr/sbin/exportfs, -i, -o, "{{ options[item] }}", "{{ pi_nfs_membership.ip }}:{{ item }}"]
+  loop: "{{ (pi_nfs_inspection.stdout | from_json).missing }}"
+  become: true
+  no_log: true
+
+- name: Verify both exports for every allowed IP
+  ansible.builtin.import_tasks: inspect.yml
+  vars:
+    pi_nfs_check_live: true
+    pi_nfs_verify: true
+  when: not ansible_check_mode

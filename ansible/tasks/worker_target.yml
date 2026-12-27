@@ -1,0 +1,31 @@
+---
+- name: Skip all workers except the selected inventory alias
+  ansible.builtin.meta: end_host
+  when: inventory_hostname != pi_worker
+
+- name: Require this run to have verified the primary before accessing the worker
+  ansible.builtin.assert:
+    that:
+      - before_join.primary_uid | default('') | length > 0
+      - inventory_hostname in groups.workers and inventory_hostname == pi_worker
+    quiet: true
+
+- name: Verify the Raspberry Pi before managing the worker host
+  ansible.builtin.import_tasks: identity.yml
+
+- name: Match the current node with the local snap or require a clean host
+  ansible.builtin.import_tasks: worker_host.yml
+  vars:
+    worker_cluster: "{{ before_join }}"
+    worker_stage: "{{ 'member' if before_join.member else 'empty' }}"
+
+- name: Validate an existing worker without using its local control plane
+  when: before_join.member
+  block:
+    - name: Confirm the worker channel
+      ansible.builtin.include_role:
+        name: microk8s
+        tasks_from: read_snap
+    - ansible.builtin.assert:
+        that: pi_snap_active | length == 1
+        quiet: true

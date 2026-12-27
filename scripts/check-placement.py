@@ -40,9 +40,17 @@ def check_node(nodes, host, prepare, metallb_ip=None):
         other = node["metadata"]["labels"]
         if other.get("kubernetes.io/hostname") == host or other.get(PRIMARY) == "true":
             raise ValueError("Another node has the primary label or the primary hostname.")
-        # Only the primary has permission to mount the Tracker exports at this stage.
         if other.get(TRACKER) == "true":
-            raise ValueError("Worker access to Tracker storage has not been enabled.")
+            worker = node["metadata"]
+            addresses = [a["address"] for a in node["status"].get("addresses", []) if a["type"] == "InternalIP"]
+            if (len(addresses) != 1 or not worker.get("uid") or worker.get("deletionTimestamp")
+                    or other.get("node.kubernetes.io/microk8s-worker") != "microk8s-worker"
+                    or {PRIMARY, "node.kubernetes.io/microk8s-controlplane",
+                        "node-role.kubernetes.io/control-plane", "node-role.kubernetes.io/master"} & other.keys()
+                    or other.get("kubernetes.io/hostname") != worker["name"]
+                    or worker.get("annotations", {}).get("kubedev.io/nfs-verified")
+                    != f"{worker['uid']}:{addresses[0]}"):
+                raise ValueError("Tracker worker lacks a matching NFS verification. Check ansible/worker-nfs.yml.")
     required = (PRIMARY, TRACKER) if prepare else (PRIMARY,)
     if any(labels.get(key, "true" if prepare else None) != "true" for key in required):
         raise ValueError("Check the primary labels with ansible/placement.yml.")
