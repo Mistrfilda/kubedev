@@ -1,1 +1,5 @@
+*.yaml linguist-detectable
+*.yml linguist-detectable
+
 tools/test-*.py -linguist-detectable
+ansible/files/worker_test.py -linguist-detectable
