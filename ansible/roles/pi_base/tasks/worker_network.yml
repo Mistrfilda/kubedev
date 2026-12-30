@@ -1,0 +1,41 @@
+---
+# An Ethernet profile can claim Calico veths and remove their pod routes during DHCP.
+- name: Check whether NetworkManager is active on the worker
+  ansible.builtin.command: systemctl is-active --quiet NetworkManager.service
+  register: pi_worker_nm
+  changed_when: false
+  failed_when: pi_worker_nm.rc not in [0, 3, 4]
+  check_mode: false
+
+- name: Exclude only Calico pod interfaces from NetworkManager
+  when: pi_worker_nm.rc == 0
+  become: true
+  block:
+    - name: Inspect the worker drop-in without following links
+      ansible.builtin.stat:
+        path: "{{ pi_worker_nm_path }}"
+        checksum_algorithm: sha256
+        get_mime: false
+        get_attributes: false
+      register: pi_worker_nm_file
+
+    - name: Refuse to overwrite custom NetworkManager settings
+      ansible.builtin.assert:
+        that: >-
+          not pi_worker_nm_file.stat.exists or
+          (pi_worker_nm_file.stat.isreg | default(false) and
+           pi_worker_nm_file.stat.checksum == pi_worker_nm_config | hash('sha256'))
+        fail_msg: Review the existing Calico drop-in before configuring this worker.
+        quiet: true
+
+    - name: Append the Calico interface pattern to the unmanaged device list
+      ansible.builtin.copy:
+        dest: "{{ pi_worker_nm_path }}"
+        content: "{{ pi_worker_nm_config }}"
+        mode: '0644'
+        force: false
+      register: pi_worker_nm_dropin
+
+    - name: Reload NetworkManager configuration without restarting connections
+      ansible.builtin.command: nmcli general reload conf
+      when: pi_worker_nm_dropin is changed and not ansible_check_mode

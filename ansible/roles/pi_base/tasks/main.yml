@@ -22,6 +22,10 @@
   ansible.builtin.import_tasks: update_cmdline.yml
   when: pi_install_packages is undefined
 
+- name: Leave worker pod interfaces to Calico
+  ansible.builtin.import_tasks: worker_network.yml
+  when: pi_install_packages is undefined and 'workers' in group_names
+
 - name: Report saved boot changes separately from the active memory controller
   ansible.builtin.debug:
     msg:

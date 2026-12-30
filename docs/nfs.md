@@ -9,7 +9,12 @@ for cross-node access. Neither test writes to application PVCs.
 **Verified on 26 December 2026.** The writer and read-only reader both succeeded
 on the primary. After inspection, we removed the two pods, test PVC, namespace,
 retained PV and its marker directory. The [status commands](#inspect-the-results)
-apply to future runs. Testing across nodes still requires a worker.
+apply to future runs.
+
+**Verified on 30 December 2026.** The first worker passed the cross-node
+read/write test and the read-only OAuth mount check. The test namespace,
+claim, retained volume and temporary directory were removed. The worker
+has NFS access without the Tracker scheduling label.
 
 ## Preview from the Mac
 

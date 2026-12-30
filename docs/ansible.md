@@ -1,8 +1,7 @@
 # Ansible plan for the primary Pi and additional MicroK8s workers
 
-The [current cluster](cluster.md) runs on one Raspberry Pi. The first goal is to rebuild
-that host from a clean OS with SSH access. The second is to run selected jobs on a
-worker. Ansible prepares the hosts. Kubernetes manifests and release scripts continue
+The [cluster](cluster.md) has one primary and a [worker](worker.md).
+Ansible prepares the hosts. Kubernetes manifests and release scripts continue
 to manage applications.
 
 ## Roadmap
@@ -45,13 +44,14 @@ to manage applications.
 - [x] Retire the temporary Traefik alias and verify fresh sensor traffic and Uptime Kuma monitors.
 - [x] Run the [read-only preflight](worker.md#before-the-worker-arrives) on the current primary.
 - [x] Implement [worker preparation and worker-only enrollment](worker.md#preview-and-join), membership checks and the [isolated workload test](worker-test.md).
-- [ ] Complete the [network checks](#before-admitting-the-first-worker) with the second Pi. Join it and verify that a repeat run skips enrollment.
-- [ ] Test the registry, DNS and Gotenberg across nodes. [Retire the worker](#joining-testing-and-removing-a-worker) and rehearse a rejoin.
+- [x] Complete the [network checks](#before-admitting-the-first-worker) with the second Pi. Join it and verify that a repeat run skips enrollment.
+- [x] Test the registry, DNS and Gotenberg across nodes. Verify sustained pod connectivity after excluding Calico interfaces from NetworkManager.
+- [ ] [Retire the worker](#joining-testing-and-removing-a-worker) and rehearse a rejoin.
 
 ### 4. Verify shared storage across nodes
 
 - [x] Implement worker NFS client setup, [export authorization and a separate scheduling opt-in](worker.md#verify-nfs-separately).
-- [ ] Test a disposable `ReadWriteMany` claim across two real nodes with the application's user and group IDs. Verify cross-node reads, writes and the read-only OAuth mount.
+- [x] Test a disposable `ReadWriteMany` claim across two real nodes with the application's user and group IDs. Verify cross-node reads, writes and the read-only OAuth mount.
 
 ### 5. Move selected Tracker jobs
 
@@ -65,7 +65,8 @@ to manage applications.
 - [x] Verify a new OAuth sign-in and authenticated dashboard access without logging credentials.
 - [ ] Confirm renewal of a session issued before migration, if one is still available.
 - [x] [Retire the four original PVCs](pvc-migration.md#retirement). Preserve the released OAuth PV and verify all eight remaining bindings.
-- [ ] Run one scraping job on the worker, verify the import and then expand gradually.
+- [x] Run a single price scraper on the worker and confirm the import. The first run imported only part of the batch during a pod network outage.
+- [ ] Verify a complete price import after the [worker network fix](worker.md#verify-membership-and-network-access) before expanding scheduling.
 
 ### 6. Automate backups and rehearse recovery
 

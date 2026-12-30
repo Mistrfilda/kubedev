@@ -1,7 +1,7 @@
 # MicroK8s on Raspberry Pi
 
 This overview describes the cluster as verified on 25 December 2026, with the
-OS, networking and registry updated on 30 December 2026. Before making a
+worker, storage, OS, networking and registry updated on 30 December 2026. Before making a
 change, compare the current state of the node with the relevant manifest. The
 [original setup guide](init.md) covers an older version of MicroK8s. If you need to
 replace the board or drive, see the [recovery checklist](raspberry-pi-recovery.md).
@@ -10,14 +10,14 @@ replace the board or drive, see the [recovery checklist](raspberry-pi-recovery.m
 
 | Component | Verified configuration |
 |---|---|
-| Hardware | Raspberry Pi 5, ARM64, 8 GB RAM, one NVMe drive for the OS and data |
+| Hardware | Two ARM64 Raspberry Pi 5 boards, each with 8 GB RAM and one NVMe drive |
 | Operating system | Debian 13.8 Trixie, Pi kernel `6.18.65+rpt-rpi-2712`, `/boot/firmware` on VFAT, `/` on ext4, cgroups v2 |
-| Kubernetes | Single node, MicroK8s 1.36.2, `1.36/stable` channel, containerd, Calico |
+| Kubernetes | One control plane and one worker, MicroK8s 1.36.2, `1.36/stable` channel, containerd, Calico |
 | Registry | The build machine and all local image references use the primary's LAN address on port 32000. |
 
 Keep network details, SSH access, checkout paths and local endpoints in
 `docs/cluster.local.md` using the [settings template](cluster.local.example.md).
-Connect to the Pi and change to its repository root before running the checks below.
+Connect to the primary and change to its repository root before running the checks below.
 
 In a non-interactive SSH session, `microk8s` may be missing from `PATH`. Run these
 read-only commands on the Pi. Check the current context before running scripts
@@ -113,7 +113,8 @@ intentionally `Released` with `Retain`. Keep its claim reference and directory i
 
 The three dynamic claims have separate CSI subdirectories. The static PV uses
 `spec.nfs.path`. Both exports and the retained OAuth volume use the same NVMe drive.
-Only the primary currently has access. Verify all four paths when planning backups.
+The primary and the [verified worker](nfs.md#verify-a-worker) have access.
+The worker still depends on the primary's disk. Verify all four paths when planning backups.
 
 Before a backup or restore, find the PV in the `VOLUME` column for the relevant PVC.
 Verify that the PV points back to the same claim name and namespace.

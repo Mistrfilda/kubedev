@@ -1,9 +1,9 @@
 # Add a MicroK8s worker
 
 The primary keeps the control plane, local disks, registry and NFS server.
-Join one Pi at a time. The primary preflight has run on the current cluster.
-The join and cross-node tests still need a second Pi. Track that rehearsal
-in the [roadmap](ansible.md#roadmap).
+Join one Pi at a time. The first worker passed the membership, registry,
+Gotenberg and NFS checks on 30 December 2026. See the [roadmap](ansible.md#roadmap)
+for the remaining Tracker checks.
 
 ## Before the worker arrives
 
@@ -87,6 +87,13 @@ registry client. It leaves cluster administration, add-ons, the deployment
 checkout, cron jobs and backups on the primary. It does not add the worker
 SSH user to the `microk8s` group.
 
+On workers running NetworkManager, the [base role](../ansible/roles/pi_base/tasks/worker_network.yml)
+adds `cali*` to the unmanaged interfaces in
+`/etc/NetworkManager/conf.d/90-kubedev-calico.conf`. It reloads the configuration
+without restarting network connections. A generic Ethernet profile can otherwise
+claim a pod interface and remove its route during DHCP. See
+[Calico's NetworkManager guidance](https://docs.tigera.io/calico/latest/operations/troubleshoot/troubleshooting#configure-networkmanager).
+
 Only a snap installed in this run can receive a new invitation. The play
 requests a [single-use token](https://canonical.com/microk8s/docs/command-reference)
 on the primary, selects its LAN endpoint with the certificate fingerprint,
@@ -119,6 +126,12 @@ ansible-playbook -i "$inventory" ansible/worker-test.yml -e "pi_worker=$worker" 
 
 A joined worker can receive unconstrained pods immediately. The test does
 not move existing workloads. Tracker still requires its own placement label.
+
+If short checks pass but longer jobs lose DNS, check `nmcli device status`
+on the worker while a pod is running. Its `cali*` interface should stay
+`unmanaged`, and `ip route get <pod-ip>` should use that interface. Repeat
+DNS queries from the pod and check the reverse path from the primary for
+several minutes. Host DNS can work while the pod route is missing.
 
 ## Verify NFS separately
 

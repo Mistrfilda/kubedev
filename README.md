@@ -1,7 +1,7 @@
 # kubedev
 
 Kubernetes manifests and maintenance scripts for My Portfolio Tracker and its supporting
-services on a single-node MicroK8s cluster running on a Raspberry Pi 5.
+services on a MicroK8s cluster with a Raspberry Pi 5 primary and one worker.
 
 - The [cluster overview](docs/cluster.md) covers networking, storage and scheduled tasks on the Pi and in Kubernetes.
 - [Run Ansible from the Mac](ansible/README.md) or track the [Pi and storage roadmap](docs/ansible.md#roadmap).

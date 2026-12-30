@@ -577,6 +577,41 @@ esac
         self.assertIn("changed=0", self.check_playbook("localhost,", playbook))
         self.assertEqual(changes.read_text().splitlines(), expected)
 
+    def test_worker_calico_interfaces(self):
+        # Use the role's configuration with a private destination and stub both system tools.
+        role = ANSIBLE / "roles/pi_base"
+        dest = self.directory / "calico.conf"
+        variables = self.directory / "worker-vars.yml"
+        variables.write_text((role / "vars/main.yml").read_text().replace(
+            "/etc/NetworkManager/conf.d/90-kubedev-calico.conf", str(dest)))
+        self.assertIn(str(dest), variables.read_text())
+        for name, command in {
+            "systemctl": 'test -f "$PATH/active" || exit 3',
+            "nmcli": 'echo "$*" >> "$PATH/reloads"',
+        }.items():
+            stub = self.directory / name
+            stub.write_text("#!/bin/sh\n" + command + "\n")
+            stub.chmod(0o700)
+        playbook = self.local_tasks("worker_network.yml", vars_files=[variables],
+                                    environment={"PATH": str(self.directory)})
+        reloads = self.directory / "reloads"
+        self.assertIn("changed=0", self.check_playbook("localhost,", playbook))
+        (self.directory / "active").touch()
+        self.assertIn("changed=1", self.check_playbook("localhost,", playbook, "--check"))
+        self.assertFalse(dest.exists())
+        self.assertFalse(reloads.exists())
+        self.check_playbook("localhost,", playbook)
+        self.assertEqual(dest.read_text(), "# Managed by kubedev\n[keyfile]\nunmanaged-devices+=interface-name:cali*\n")
+        self.assertIn("changed=0", self.check_playbook("localhost,", playbook))
+        dest.write_text("custom\n")
+        self.check_playbook("localhost,", playbook, reason="Review the existing Calico drop-in")
+        self.assertEqual(dest.read_text(), "custom\n")
+        dest.unlink()
+        dest.symlink_to(variables)
+        self.check_playbook("localhost,", playbook, reason="Review the existing Calico drop-in")
+        self.assertTrue(dest.is_symlink())
+        self.assertEqual(reloads.read_text().splitlines(), ["general reload conf"])
+
     def test_memory_cgroups(self):
         cmdline = self.directory / "cmdline.txt"
         playbook = self.local_tasks("inspect_cmdline.yml", "update_cmdline.yml", pi_cmdline_path=str(cmdline))

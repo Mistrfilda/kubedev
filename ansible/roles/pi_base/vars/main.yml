@@ -1,2 +1,7 @@
 ---
 pi_cmdline_path: /boot/firmware/cmdline.txt
+pi_worker_nm_path: /etc/NetworkManager/conf.d/90-kubedev-calico.conf
+pi_worker_nm_config: |
+  # Managed by kubedev
+  [keyfile]
+  unmanaged-devices+=interface-name:cali*
