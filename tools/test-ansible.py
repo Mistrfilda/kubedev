@@ -589,6 +589,7 @@ esac
         self.assertEqual(cmdline.read_text(), base + "\n")
         self.assertFalse(list(self.directory.glob("cmdline.txt.*")))
 
+        backups = set()
         for existing in ("", *flags):
             with self.subTest(existing=existing):
                 original = (base + " " + existing).rstrip() + "\n"
@@ -598,11 +599,17 @@ esac
                 self.assertEqual(len(result.splitlines()), 1)
                 self.assertTrue(result.startswith(original.rstrip()))
                 self.assertCountEqual(result.split(), base.split() + flags)
-                self.assertTrue(any(p.read_text() == original for p in self.directory.glob("cmdline.txt.*")))
+                current = set(self.directory.glob("cmdline.txt.*"))
+                self.assertEqual(len(current - backups), 1)
+                backup, = current - backups
+                self.assertNotIn(":", backup.name)  # VFAT rejects the default HH:MM:SS timestamp.
+                self.assertEqual(backup.read_text(), original)
+                backups = current
 
         before_repeat = cmdline.read_text()
         self.assertIn("changed=0", self.check_playbook("localhost,", playbook))
         self.assertEqual(cmdline.read_text(), before_repeat)
+        self.assertEqual(set(self.directory.glob("cmdline.txt.*")), backups)
         for suffix in (" cgroup_memory=0\n", " cgroup_disable=memory\n", " cgroup_memory=1 cgroup_memory=1\n",
                        " cgroup_enable=memory\r\n", " cgroup_enable=cpu,memory\n", "\nquiet\n"):
             with self.subTest(suffix=suffix):
