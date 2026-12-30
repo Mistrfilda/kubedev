@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise worker enrollment offline. No SSH, real invitation or cluster."""
 
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
 import json
 import os
@@ -9,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 import unittest
 from unittest.mock import patch
 
@@ -106,6 +108,34 @@ class Enrollment(unittest.TestCase):
                   "nodeSelectors": [{"matchLabels": {"kubedev.io/primary": "true"}}]}}]})})
         facts("roles/microk8s/tasks/read_snap", pi_snap_active=[1])
         facts("roles/microk8s/tasks/snap", pi_snap_install={"changed": True})
+
+        class Proxy(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                if self.path not in ("/first/proxyMode", "/second/proxyMode"):
+                    self.send_error(404)
+                    return
+                phase = "primary"
+                if self.path.startswith("/second/"):
+                    phase = "member" if (root / "joined").exists() else "fresh"
+                    with (root / "events").open("a") as log:
+                        print("proxy", file=log)
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"iptables" if (root / f"legacy-{phase}").exists() else b"nftables")
+
+        server = HTTPServer(("127.0.0.1", 0), Proxy)
+        self.addCleanup(server.server_close)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        proxy = Path("roles/microk8s/tasks/proxy.yml")
+        (root / proxy).write_text((ANSIBLE / proxy).read_text().replace(
+            "127.0.0.1:10249/", "127.0.0.1:%d/{{ inventory_hostname }}/" % server.server_port))
+
         facts("roles/pi_base/tasks/main", pi_packages={"changed": False}, pi_missing_flags={"stdout_lines": []},
               pi_controllers={"stdout": "memory"}, pi_clock={"stdout_lines": ["NTPSynchronized=yes"]})
         (root / "roles/registry_client/tasks").mkdir(parents=True)
@@ -178,14 +208,27 @@ elif args != ['status','--wait-ready']: sys.exit(2)
         selection = dict(pi_worker="second", pi_join_worker="second")
         self.assertEqual(self.play("--check", pi_worker="second"), ["empty"])
         self.assertEqual(self.play(pi_missing_flags={"stdout_lines": ["cgroup_memory=1"]}, **selection), ["empty"])
-        self.assertEqual(self.play(**selection), ["empty", "status", "fresh", "add-node", "join", "member"])
-        self.assertEqual(self.play(**selection), ["member"])
-        self.assertEqual(self.play("--check", name="worker-verify.yml", pi_worker="second"), ["member"])
+        self.assertEqual(self.play(**selection), ["empty", "status", "fresh", "proxy", "add-node", "join", "member", "proxy"])
+        self.assertEqual(self.play(**selection), ["member", "proxy"])
+        self.assertEqual(self.play("--check", name="worker-verify.yml", pi_worker="second"), ["member", "proxy"])
+
+    def test_require_nftables_before_invitation_and_after_join(self):
+        selection = dict(pi_worker="second", pi_join_worker="second", failure=True)
+        before_invitation = ["empty", "status", "fresh", "proxy"]
+        for phase, events in [("primary", []), ("fresh", before_invitation),
+                              ("member", before_invitation + ["add-node", "join", "member", "proxy"])]:
+            marker = self.root / f"legacy-{phase}"
+            marker.touch()
+            self.assertEqual(self.play(**selection), events)
+            marker.unlink()
+        (self.root / "legacy-member").touch()
+        self.assertEqual(self.play("--check", name="worker-verify.yml", pi_worker="second", failure=True),
+                         ["member", "proxy"])
 
     def test_missing_certificate_check_never_joins(self):
         (self.root / "missing-check").touch()
         self.assertEqual(self.play(pi_worker="second", pi_join_worker="second", failure=True),
-                         ["empty", "status", "fresh", "add-node"])
+                         ["empty", "status", "fresh", "proxy", "add-node"])
 
     def test_tracker_opt_in_requires_matching_release_guard(self):
         root = self.root
@@ -201,11 +244,11 @@ elif args != ['status','--wait-ready']: sys.exit(2)
         shutil.copyfile(ANSIBLE.parent / "scripts/check-placement.py", source)
         installed.write_text("# old version\n")
         args = dict(name="worker-nfs.yml", pi_worker="second", pi_prepare_worker_nfs="second")
-        self.assertEqual(self.play("--check", **args), ["member"])
+        self.assertEqual(self.play("--check", **args), ["member", "proxy"])
         args["pi_enable_tracker_nfs"] = "second"
-        self.assertEqual(self.play("--check", failure=True, **args), ["member"])
+        self.assertEqual(self.play("--check", failure=True, **args), ["member", "proxy"])
         shutil.copyfile(source, installed)
-        self.assertEqual(self.play("--check", **args), ["member"])
+        self.assertEqual(self.play("--check", **args), ["member", "proxy"])
 
 
 if __name__ == "__main__":

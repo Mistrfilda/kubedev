@@ -1,0 +1,21 @@
+---
+- name: Read the running kube-proxy mode on this node
+  ansible.builtin.uri:
+    url: http://127.0.0.1:10249/proxyMode
+    use_proxy: false
+    use_netrc: false
+    follow_redirects: none
+    return_content: true
+    timeout: 3
+  register: pi_proxy_mode
+  until: pi_proxy_mode.status | default(-1) == 200
+  retries: 10
+  delay: 2
+  changed_when: false
+  check_mode: false
+
+- name: Require nftables without restarting an existing node
+  ansible.builtin.assert:
+    that: pi_proxy_mode.content | trim == 'nftables'
+    fail_msg: Check the local MicroK8s kube-proxy arguments and running mode. Expected nftables.
+    quiet: true

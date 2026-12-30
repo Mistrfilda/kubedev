@@ -58,6 +58,10 @@
       ansible.builtin.assert:
         that: pi_snap_active | length == 1
         quiet: true
+    - name: Confirm the primary is running kube-proxy in nftables mode
+      ansible.builtin.include_role:
+        name: microk8s
+        tasks_from: proxy
     - name: Verify the primary checkout
       ansible.builtin.command:
         argv: [git, -C, "{{ kubedev_checkout }}", rev-parse, --verify, HEAD]

@@ -49,6 +49,9 @@
       check_mode: false
       no_log: true
 
+    - name: Verify the primary proxy after startup
+      ansible.builtin.import_tasks: proxy.yml
+
     - name: Verify the expected node is Ready in the selected context
       ansible.builtin.command:
         argv:

@@ -617,7 +617,9 @@ esac
         inactive = dict(active, status="installed", version="v1.36.1")
         calls = self.directory / "calls"
         snap = self.directory / "snap"
-        snap.write_text('#!/bin/sh\necho "$*" >> "$PATH/calls"\n')
+        snap.write_text('#!/bin/sh\nset -e\n'
+                        '/bin/cp "$PATH/snap-data/common/.microk8s.yaml" "$PATH/launch-at-install"\n'
+                        'echo "$*" >> "$PATH/calls"\n')
         snap.chmod(0o700)
         revisions = None
 
@@ -654,21 +656,43 @@ esac
         self.addCleanup(server.shutdown)
 
         data = self.directory / "snap-data"
+        override = self.directory / "microk8s.yaml"
+        launch = data / "common/.microk8s.yaml"
         playbook = self.local_tasks(ANSIBLE / "roles/microk8s/tasks/snap.yml",
                                     environment={"PATH": str(self.directory)},
-                                    pi_microk8s_channel=channel, pi_snapd_socket=socket, pi_snap_data=str(data))
-        self.assertIn("changed=1", self.check_playbook("localhost,", playbook, "--check"))
+                                    pi_microk8s_channel=channel, pi_snapd_socket=socket, pi_snap_data=str(data),
+                                    pi_snap_launch_overrides=[str(override)])
+        preview = self.check_playbook("localhost,", playbook, "--check")
+        self.assertIn("changed=1", preview)
+        self.assertIn("nftables", preview)
+        self.assertFalse(data.exists())
+        override.write_text("custom configuration\n")
+        self.check_playbook("localhost,", playbook, reason="Existing MicroK8s data")
+        self.assertEqual(override.read_text(), "custom configuration\n")
+        self.assertFalse(data.exists())
+        override.unlink()
         self.assertFalse(calls.exists())
-        self.assertIn("changed=1", self.check_playbook("localhost,", playbook))
+        self.check_playbook("localhost,", playbook)
+        self.assertEqual((self.directory / "launch-at-install").read_text(), """version: 0.1.0
+extraKubeletArgs:
+  --cluster-domain: cluster.local
+  --cluster-dns: 10.152.183.10
+extraKubeProxyArgs:
+  --proxy-mode: nftables
+addons:
+  - name: dns
+""")
+        self.assertEqual(launch.stat().st_mode & 0o777, 0o600)
+        launch.write_text("existing configuration\n")
         revisions = [inactive, active]
         self.assertIn("changed=0", self.check_playbook("localhost,", playbook))
+        self.assertEqual(launch.read_text(), "existing configuration\n")
 
         for revisions in ([inactive], [active | {"tracking-channel": "1.35/stable"}],
                           [dict(active, version="v1.35.4")], "unavailable", []):
             with self.subTest(revisions=revisions):
-                if revisions == []:
-                    data.mkdir()
                 self.check_playbook("localhost,", playbook, reject=True)
+        self.assertEqual(launch.read_text(), "existing configuration\n")
         self.assertEqual(calls.read_text().splitlines(), [f"install microk8s --classic --channel={channel}"])
 
     def test_registry_client(self):

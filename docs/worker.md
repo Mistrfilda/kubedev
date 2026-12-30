@@ -18,7 +18,7 @@ ansible-playbook -i "$inventory" ansible/worker-preflight.yml --check
 ```
 
 This [read-only preflight](../ansible/worker-preflight.yml) checks the
-primary, MicroK8s channel, [placement](ansible.md#workload-placement), registry
+primary, MicroK8s channel, running kube-proxy mode, [placement](ansible.md#workload-placement), registry
 volume, Traefik, MetalLB, Calico, cluster networks and workload selectors.
 Resolve any pending placement changes on the primary first. Also review
 [network access](ansible.md#before-admitting-the-first-worker), including
@@ -55,12 +55,12 @@ workers:
 
 ## Preview and join
 
-Before applying the play, check whether the worker kernel provides legacy
-`ip_tables`. On the primary's Pi kernel 6.18.65, MicroK8s 1.36.2 restarted
-repeatedly with its default proxy settings. The play installs the snap and
-waits for readiness in the same run. For a kernel without `ip_tables`, adapt
-the play to apply the [primary's nftables setting](cluster.md#routing-and-services)
-before that wait. Verify the active proxy mode again after joining.
+On a clean worker the [MicroK8s role](ansible.md#prepare-microk8s) sets
+[nftables](cluster.md#routing-and-services) before the first start. This lets
+MicroK8s 1.36 run on the Pi's 6.18.65 kernel without legacy `ip_tables`.
+The play checks the running proxy on the primary and on the new worker before
+requesting an invitation. A failed check stops enrollment. Inspect any partial
+installation on the worker before retrying.
 
 Set `worker` to the inventory alias. The commands below reuse these shell
 variables. Review each preview before running the corresponding apply.
@@ -103,6 +103,8 @@ ansible-playbook -i "$inventory" ansible/worker.yml -e "pi_worker=$worker" --che
 
 The [verification play](../ansible/worker-verify.yml) matches the primary's
 Ready worker record with the host's address, boot ID and local worker state.
+Both the post-join check and later previews require the worker's local
+`http://127.0.0.1:10249/proxyMode` endpoint to report `nftables`.
 A healthy repeat of `worker.yml` skips the invitation and join. Expect
 `changed=0` once the host configuration has converged.
 

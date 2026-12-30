@@ -5,26 +5,56 @@
 - name: Prepare a new installation only when snapd reports no revisions
   when: pi_snap_revisions | length == 0
   block:
-    - name: Check for data from an earlier installation
+    - name: Check for existing snap data and higher-priority launch configurations
       ansible.builtin.stat:
-        path: "{{ pi_snap_data }}"
+        path: "{{ item }}"
+        follow: false
         get_checksum: false
         get_mime: false
-      register: pi_old_data
+      loop: "{{ [pi_snap_data] + pi_snap_launch_overrides }}"
+      become: true
+      register: pi_snap_paths
 
-    - name: Preserve any existing data for recovery
+    - name: Preserve local data and refuse conflicting launch configurations
       ansible.builtin.assert:
-        that: not pi_old_data.stat.exists
+        that: pi_snap_paths.results | selectattr('stat.exists') | list | length == 0
         quiet: true
-        fail_msg: MicroK8s data exists without an installed snap. Inspect it before attempting recovery.
+        fail_msg: Existing MicroK8s data or launch configuration. Inspect it before installing the snap.
 
     - name: Preview a fresh installation and the subsequent access and registry steps
       ansible.builtin.debug:
         msg: >-
-          Would install MicroK8s {{ pi_microk8s_channel }} with classic confinement.
+          Would install MicroK8s {{ pi_microk8s_channel }} with classic confinement,
+          the default DNS settings and kube-proxy in nftables mode.
           User access, readiness and registry checks require the installed snap.
       changed_when: true
       when: ansible_check_mode
+
+    - name: Prepare the snap launch directory on a clean host
+      ansible.builtin.file:
+        path: "{{ pi_snap_data }}/common"
+        state: directory
+        mode: '0755'
+      become: true
+      when: not ansible_check_mode
+
+    # A custom launch file replaces the bundled 1.36 defaults, including DNS.
+    - name: Select nftables before kubelite starts for the first time
+      ansible.builtin.copy:
+        dest: "{{ pi_snap_data }}/common/.microk8s.yaml"
+        force: false
+        mode: '0600'
+        content: |
+          version: 0.1.0
+          extraKubeletArgs:
+            --cluster-domain: cluster.local
+            --cluster-dns: 10.152.183.10
+          extraKubeProxyArgs:
+            --proxy-mode: nftables
+          addons:
+            - name: dns
+      become: true
+      when: not ansible_check_mode
 
     - name: Install the selected classic MicroK8s snap
       ansible.builtin.command:

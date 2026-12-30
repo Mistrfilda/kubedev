@@ -407,9 +407,17 @@ ansible-playbook -i "$inventory" ansible/microk8s.yml --check
 - The [MicroK8s role](../ansible/roles/microk8s/tasks/snap.yml) queries the local
   snap daemon for **all** revisions. On an empty Pi it previews an installation.
   Access and registry checks wait until the snap exists.
+- On a clean primary or worker the role writes a [launch configuration](https://canonical.com/microk8s/docs/add-launch-config)
+  to `/var/snap/microk8s/common/.microk8s.yaml` before installing the snap.
+  It sets `extraKubeProxyArgs` to use `--proxy-mode=nftables` and keeps the
+  [MicroK8s 1.36 DNS defaults](https://github.com/canonical/microk8s/blob/1.36/microk8s-resources/microk8s.default.yaml).
+  Existing snap data or a higher-priority launch file in `/etc/microk8s.yaml`
+  or `/root/snap/microk8s/common/.microk8s.yaml` blocks a fresh installation.
 - On the existing Pi, the play expects an active classic snap on the configured
   `1.36/stable` channel. It tolerates older inactive revisions. A disabled installation,
   a different channel or release, or leftover data without a snap stops the play.
+  After startup the [proxy check](../ansible/roles/microk8s/tasks/proxy.yml) requires
+  the local kube-proxy to report `nftables`. It leaves existing settings untouched.
   Handle [upgrades](k8s-update.md) separately. Snap's automatic refresh policy stays in effect.
 - The [registry client](../ansible/roles/registry_client/tasks/main.yml) uses
   [containerd's per-registry configuration](https://canonical.com/microk8s/docs/registry-private).

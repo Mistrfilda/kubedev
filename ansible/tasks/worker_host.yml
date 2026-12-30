@@ -25,3 +25,9 @@
     fail_msg: >-
       {{ pi_worker_host.stderr if pi_worker_host.stderr is match('^[A-Za-z0-9 .,:-]{1,160}$')
          else 'Cannot verify worker state or network connectivity. Inspect both hosts before retrying.' }}
+
+- name: Verify the running worker proxy before enrollment and on joined workers
+  ansible.builtin.include_role:
+    name: microk8s
+    tasks_from: proxy
+  when: worker_stage in ['fresh', 'member']
