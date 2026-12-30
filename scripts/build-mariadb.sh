@@ -10,13 +10,13 @@ if [[ ! "$MARIADB_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 	exit 1
 fi
 
+MARIADB_IMAGE="192.168.1.245:32000/my-mariadb:$MARIADB_VERSION"
 MARIADB_MANIFEST_IMAGE="$(awk '$2 == "image:" { print $3 }' "$KUBEDEV_ROOT/deployment/mariadb-deployment.yaml")"
-if [[ "$MARIADB_MANIFEST_IMAGE" != "localhost:32000/my-mariadb:$MARIADB_VERSION" ]]; then
-	printf 'Dockerfile and MariaDB manifest versions do not match.\n' >&2
+if [[ "$MARIADB_MANIFEST_IMAGE" != "$MARIADB_IMAGE" ]]; then
+	printf 'MariaDB manifest image must match the configured registry, repository and Dockerfile version.\n' >&2
 	exit 1
 fi
 
-MARIADB_IMAGE="192.168.1.245:32000/my-mariadb:$MARIADB_VERSION"
 docker build --pull --platform linux/arm64 --tag "$MARIADB_IMAGE" "$KUBEDEV_ROOT/docker/mysql"
 docker push "$MARIADB_IMAGE"
 

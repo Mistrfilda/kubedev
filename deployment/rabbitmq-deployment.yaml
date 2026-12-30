@@ -20,7 +20,7 @@ spec:
                 kubedev.io/primary: "true"
             containers:
                 - name: rabbitmq
-                  image: localhost:32000/my-rabbitmq-image:1.1
+                  image: 192.168.1.245:32000/my-rabbitmq-image:1.1
                   ports:
                       - containerPort: 5672
                         name: amqp

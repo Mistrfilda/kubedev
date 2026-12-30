@@ -55,6 +55,13 @@ workers:
 
 ## Preview and join
 
+Before applying the play, check whether the worker kernel provides legacy
+`ip_tables`. On the primary's Pi kernel 6.18.65, MicroK8s 1.36.2 restarted
+repeatedly with its default proxy settings. The play installs the snap and
+waits for readiness in the same run. For a kernel without `ip_tables`, adapt
+the play to apply the [primary's nftables setting](cluster.md#routing-and-services)
+before that wait. Verify the active proxy mode again after joining.
+
 Set `worker` to the inventory alias. The commands below reuse these shell
 variables. Review each preview before running the corresponding apply.
 

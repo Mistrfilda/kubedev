@@ -182,7 +182,7 @@ upgrade() {
 	version="$(sed -n 's/^FROM mariadb:\([0-9.]*\)$/\1/p' "$KUBEDEV_ROOT/docker/mysql/Dockerfile")"
 	[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Pin an exact MariaDB version in Dockerfile.'
 	image="$(awk '$2 == "image:" { print $3 }' "$KUBEDEV_ROOT/deployment/mariadb-deployment.yaml")"
-	[[ "$image" == "localhost:32000/my-mariadb:$version" ]] || die 'Dockerfile and manifest versions differ.'
+	[[ "$image" == "192.168.1.245:32000/my-mariadb:$version" ]] || die 'MariaDB manifest image must match the configured registry, repository and Dockerfile version.'
 	check_storage --require-primary
 	k exec mariadb-0 -- healthcheck.sh --connect --innodb_initialized
 	current_image="$(k get statefulset/mariadb -o jsonpath='{.spec.template.spec.containers[?(@.name=="mariadb")].image}')"

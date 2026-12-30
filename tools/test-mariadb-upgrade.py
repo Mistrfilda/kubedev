@@ -25,6 +25,11 @@ def write_state(root, state):
 	path.replace(root / "state.json")
 
 
+def manifest_image(project, workload):
+	with (project / "deployment" / f"{workload}-deployment.yaml").open() as manifest:
+		return next(line.split("image:", 1)[1].strip() for line in manifest if line.lstrip().startswith(("image:", "- image:")))
+
+
 def storage_response(resource, state):
 	case = state["case"]
 	node = "node-a"
@@ -184,7 +189,7 @@ def mock_command(name, args):
 		elif cmd[0] == "apply":
 			if case == "apply_error":
 				return 19
-			state["image"] = "localhost:32000/my-mariadb:11.4.13"
+			state["image"] = manifest_image(root / "project", "mariadb")
 			state["version"] = "11.4.13-MariaDB" if case != "wrong_version" else "11.4.12-MariaDB"
 			state["db_replicas"] = 1
 			Path(state["data_dir"], "ibdata1").write_text("upgraded-data")
@@ -224,7 +229,9 @@ class Fixture:
 		helper = (project / "scripts/hostpath.py").read_text()
 		(self.project / "scripts/hostpath.py").write_text(helper.replace("/var/snap/microk8s/common/default-storage", str(self.root / "storage")))
 		(self.project / "docker/mysql/Dockerfile").write_text("FROM mariadb:11.4.13\n")
-		(self.project / "deployment/mariadb-deployment.yaml").write_text("- image: localhost:32000/my-mariadb:11.4.13\n")
+		self.registry = manifest_image(project, "my-portfolio-tracker-php").split("/")[0]
+		self.image = f"{self.registry}/my-mariadb:11.4.13"
+		(self.project / "deployment/mariadb-deployment.yaml").write_text(f"- image: {self.image}\n")
 		self.data = self.root / "storage/default-mariadb-pvc-pvc-original-pvc"
 		self.data.mkdir(parents=True)
 		(self.data / "ibdata1").write_text("original-data")
@@ -275,10 +282,33 @@ def main():
 		checks += 1
 		print("PASS", name, flush=True)
 
+	def registry_images(folder):
+		fixture = Fixture(folder, project)
+		assert fixture.registry.endswith(":32000") and not fixture.registry.startswith(("localhost:", "127."))
+		for workload in ("mariadb", "rabbitmq"):
+			assert manifest_image(project, workload).startswith(fixture.registry + "/")
+		assert_success(fixture.run(script="build-mariadb.sh"))
+		assert ["docker", "push", fixture.image] in fixture.calls()
+	check("publish MariaDB to the same LAN registry as the StatefulSets and Tracker", registry_images)
+
+	def reject_mismatched_images(folder):
+		fixture = Fixture(folder, project)
+		for image in ("localhost:32000/my-mariadb:11.4.13", "other.invalid:32000/my-mariadb:11.4.13",
+		              f"{fixture.registry}/another-image:11.4.13", f"{fixture.registry}/my-mariadb:11.4.12"):
+			(fixture.project / "deployment/mariadb-deployment.yaml").write_text(f"- image: {image}\n")
+			for script in ("build-mariadb.sh", "deploy-mariadb.sh", "upgrade-mariadb.sh"):
+				result = fixture.run(script=script)
+				assert result.returncode != 0 and "manifest image" in result.stderr, result.stderr
+		assert not any(call[0] in ("docker", "microk8s") for call in fixture.calls())
+	check("reject unexpected registry, repository or tag before build, deploy or upgrade", reject_mismatched_images)
+
 	def success(folder, php=1, nginx=1, case="ok"):
 		fixture = Fixture(folder, project, case, php, nginx)
+		original_image = fixture.state()["image"]
 		assert_success(fixture.run())
 		state = fixture.state()
+		assert state["image"] == fixture.image
+		assert any(call[:2] == ["microk8s", "ctr"] and call[-1] == fixture.image for call in fixture.calls())
 		assert (state["php"], state["nginx"], state["db_replicas"]) == (php, nginx, 1)
 		assert state["cronjobs"] == fixture.original_cronjobs
 		assert state["version"] == "11.4.13-MariaDB"
@@ -286,6 +316,7 @@ def main():
 		assert (fixture.run_dir() / "datadir.tar").stat().st_mode & 0o077 == 0
 		assert all(not (cmd[0] == "apply" and "volumes" in cmd[-1]) for cmd in fixture.mutations())
 		assert_success(fixture.run("rollback", str(fixture.run_dir())))
+		assert fixture.state()["image"] == original_image
 		assert fixture.state()["cronjobs"] == fixture.original_cronjobs
 		assert (fixture.state()["php"], fixture.state()["nginx"]) == (php, nginx)
 		assert (fixture.data / "ibdata1").read_text() == "original-data"

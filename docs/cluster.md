@@ -1,7 +1,8 @@
 # MicroK8s on Raspberry Pi
 
-This overview describes the cluster as verified on 25 December 2026. Before making
-a change, compare the current state of the node with the relevant manifest. The
+This overview describes the cluster as verified on 25 December 2026, with the
+OS, networking and registry updated on 30 December 2026. Before making a
+change, compare the current state of the node with the relevant manifest. The
 [original setup guide](init.md) covers an older version of MicroK8s. If you need to
 replace the board or drive, see the [recovery checklist](raspberry-pi-recovery.md).
 
@@ -10,9 +11,9 @@ replace the board or drive, see the [recovery checklist](raspberry-pi-recovery.m
 | Component | Verified configuration |
 |---|---|
 | Hardware | Raspberry Pi 5, ARM64, 8 GB RAM, one NVMe drive for the OS and data |
-| Operating system | Debian 12 Bookworm, `/boot/firmware` on VFAT, `/` on ext4, cgroups v2 |
+| Operating system | Debian 13.8 Trixie, Pi kernel `6.18.65+rpt-rpi-2712`, `/boot/firmware` on VFAT, `/` on ext4, cgroups v2 |
 | Kubernetes | Single node, MicroK8s 1.36.2, `1.36/stable` channel, containerd, Calico |
-| Registry | The build machine pushes over the LAN. Some workloads pull images through the node's loopback interface. |
+| Registry | The build machine and all local image references use the primary's LAN address on port 32000. |
 
 Keep network details, SSH access, checkout paths and local endpoints in
 `docs/cluster.local.md` using the [settings template](cluster.local.example.md).
@@ -32,6 +33,13 @@ git rev-parse --short HEAD
 ```
 
 ## Routing and services
+
+The Pi's 6.18.65 kernel lacks the legacy `ip_tables` module. MicroK8s runs
+kube-proxy with `--proxy-mode=nftables` in
+`/var/snap/microk8s/current/args/kube-proxy`. Calico uses `iptables-nft`
+for its own rules. On Kubernetes 1.36, [nftables mode](https://kubernetes.io/docs/reference/networking/virtual-ips/#nftables-proxy-mode)
+does not expose NodePorts on loopback. Check the registry at
+`http://<primary-lan-ip>:32000/v2/` from the primary and each new worker.
 
 MetalLB assigns its pool's single dedicated address to Traefik. Only the
 primary announces it. The standalone DNS record for Tracker points to this

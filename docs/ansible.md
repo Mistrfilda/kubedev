@@ -618,10 +618,10 @@ cause an automatic drain, reset or deletion.
 4. **Verify the network path and registry.** Check the active [MicroK8s ports](https://canonical.com/microk8s/docs/ports)
    between trusted peers, including the cluster agent, API, kubelet and Calico overlay.
    Check for overlapping LAN, pod and Service ranges. Select the intended join interface.
-   MariaDB and RabbitMQ image references use loopback. Test those paths independently
-   of LAN pulls. If standardizing on a LAN endpoint later, update the MariaDB
-   [build](../scripts/build-mariadb.sh), [deploy](../scripts/deploy-mariadb.sh),
-   upgrade checks and test fixtures together.
+   MariaDB, RabbitMQ and Tracker use the same [LAN registry](cluster.md#routing-and-services).
+   Verify that `pi_registry` matches the manifests. The MariaDB
+   [build](../scripts/build-mariadb.sh), [deploy](../scripts/deploy-mariadb.sh)
+   and [upgrade](../scripts/upgrade-mariadb.sh) scripts check the full image reference.
 
 ## Joining, testing and removing a worker
 
