@@ -15,6 +15,14 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 PRIMARY = {"kubedev.io/primary": "true"}
 TRACKER = {"kubedev.io/tracker-nfs": "true"}
+GOTENBERG_AFFINITY = {
+    "preferredDuringSchedulingIgnoredDuringExecution": [{
+        "weight": 100,
+        "preference": {"matchExpressions": [{
+            "key": "node.kubernetes.io/microk8s-worker", "operator": "In", "values": ["microk8s-worker"],
+        }]},
+    }],
+}
 LOG = "my-pt-log-nfs"
 BROWSER = "my-pt-puppeter-nfs"
 
@@ -171,7 +179,7 @@ class Placement(unittest.TestCase):
             with self.subTest(name=name):
                 ns, selector, claims = expected[name]
                 self.assertEqual(workload["namespace"], ns)
-                self.check_pod(workload, selector, claims)
+                self.check_pod(workload, selector, claims, GOTENBERG_AFFINITY if name == "gotenberg" else None)
                 self.assertTrue(workload["selector"].items() <= workload["labels"].items())
                 matches = [s for s in services if s["namespace"] == ns and s["selector"]
                            and s["selector"].items() <= workload["labels"].items()]

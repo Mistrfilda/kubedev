@@ -57,7 +57,7 @@ repository contains the Nginx configuration and builds both images.
 | `default` | [Tracker](my-portfolio-tracker.md), its CronJobs and consumers, [MariaDB](mysql.md) and the Morris log viewer |
 | `rabbitmq-app` | [RabbitMQ](rabbitmq.md) and its management interface |
 | `valkey` | [Valkey](valkey.md) stores the cache in DB 0 and sessions in DB 1. The [NetworkPolicy](../networkpolicies/valkey-network-policy.yaml) allows clients from `default`. |
-| `gotenberg` | [Gotenberg](gotenberg.md) captures page screenshots and is accessible inside the cluster. |
+| `gotenberg` | [Gotenberg](gotenberg.md) renders PDFs and screenshots inside the cluster. It prefers a worker and can run on the primary. |
 | `uptime-kuma` | [Uptime Kuma](uptime-kuma.md) monitors services and consumers. |
 | `traefik`, `metallb-system` | Ingress controller and IP allocation for LoadBalancer Services |
 | `container-registry`, `kube-system` | Registry, DNS, dashboard, metrics-server and hostpath provisioner |

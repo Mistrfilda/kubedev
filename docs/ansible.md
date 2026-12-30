@@ -114,7 +114,7 @@ the running pods. Recheck the live bindings and node affinity before changing pl
 
 | Workload | Constraint in this repository | First two-node policy |
 |---|---|---|
-| [Gotenberg](../deployment/gotenberg-deployment.yaml) | Temporary `emptyDir`, HTTP health probes, no PVC | Test a separate instance on the worker. After the trial, consider a soft preference for workers so the primary can still run it. |
+| [Gotenberg](../deployment/gotenberg-deployment.yaml) | Temporary `emptyDir`, HTTP health probes, no PVC | Prefer a MicroK8s worker. Keep the primary eligible and [verify rendering](gotenberg.md) from Tracker. |
 | [Valkey](valkey.md) | No PVC, but one in-memory instance holds both sessions and cache | Keep on the primary initially. Changing its pod template can restart it and log users out. |
 | [Tracker PHP](../deployment/my-portfolio-tracker-php-deployment.yaml), Nginx and Morris | All use NFS. PHP alone needs the separate read-only OAuth export. | Keep on the primary until the worker has access to each required export and passes permission tests. |
 | [Scheduled jobs](../cronjobs/my-portfolio-tracker-cronjobs.yaml) and [consumers](../cronjobs/my-portfolio-tracker-queues-consumers.yaml) | All 17 CronJobs mount the log PVC. Fifteen also mount the browser files PVC. | Verify monitoring, Harvest and the full data import in that order. Keep consumers and other jobs on the primary. |
@@ -156,7 +156,8 @@ The [deployment checks](../scripts/check-placement.py) reject a second primary o
 a Tracker worker without matching NFS verification. Update the primary checkout
 and complete [worker storage checks](worker.md#verify-nfs-separately) before
 opting into scheduling. The label alone grants no storage access. Gotenberg
-has no node selector. Keep the NFS server and host cron jobs on the primary.
+uses a soft preference for the MicroK8s worker role and needs no NFS label.
+Keep the NFS server and host cron jobs on the primary.
 
 Application manifests own their pod selectors. Changing an existing selector
 replaces pods. Schedule a maintenance window, preserve the original schedule states,
