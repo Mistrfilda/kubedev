@@ -19,8 +19,9 @@ deployment manifest before publishing.
 
 Verify [primary placement](ansible.md#workload-placement) before starting pods.
 The primary needs `kubedev.io/tracker-nfs=true` for PHP, Nginx, Morris and all
-job templates. Only [monitoring and Harvest](worker.md#move-selected-tracker-jobs)
-also accept a worker with `kubedev.io/tracker-nfs=jobs`.
+job templates. Only [monitoring, Harvest and the full data import](worker.md#move-selected-tracker-jobs)
+also accept a worker with `kubedev.io/tracker-nfs=jobs`. Finish the staged
+checks before applying the entire CronJob file on an existing cluster.
 Prepare the [NFS server and CSI driver](nfs.md) and the [read-only OAuth
 export](nfs.md#prepare-the-oauth-export) first. On an existing installation,
 check the [migration record](pvc-migration.md) before touching any volume.

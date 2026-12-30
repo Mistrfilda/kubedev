@@ -62,8 +62,21 @@ spec:
             backoffLimit: 0
             template:
                 spec:
-                    nodeSelector:
-                        kubedev.io/tracker-nfs: "true"
+                    affinity:
+                        nodeAffinity:
+                            requiredDuringSchedulingIgnoredDuringExecution:
+                                nodeSelectorTerms:
+                                    - matchExpressions:
+                                          - key: kubedev.io/tracker-nfs
+                                            operator: In
+                                            values: ["true", "jobs"]
+                            preferredDuringSchedulingIgnoredDuringExecution:
+                                - weight: 100
+                                  preference:
+                                      matchExpressions:
+                                          - key: kubedev.io/tracker-nfs
+                                            operator: In
+                                            values: ["jobs"]
                     containers:
                         - name: php-container
                           image: 192.168.1.245:32000/my-portfolio-tracker-php:1.430

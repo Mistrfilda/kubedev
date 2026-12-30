@@ -156,10 +156,11 @@ existing scope automatically.
 ## Move selected Tracker jobs
 
 Use the limited scope for the first stage. It grants `kubedev.io/tracker-nfs=jobs`.
-Only `php-monitoring-push-monitors` and `php-harvest-download` in the
+Only `php-monitoring-push-monitors`, `php-harvest-download` and
+`php-download-all-data` in the
 [scheduled jobs](../cronjobs/my-portfolio-tracker-cronjobs.yaml) accept this
 value. They prefer it, with `true` on the primary as a fallback for new pods.
-The other 15 templates, including both consumers, and the web pods require
+The other 14 templates, including both consumers, and the web pods require
 `true`. A scheduling preference does not restart an interrupted task.
 
 ```bash
@@ -175,15 +176,32 @@ Change only the pod template placement of the monitoring CronJob in
 original node selector with the manifest's node affinity in a single patch.
 Wait for the next scheduled Job, check its owner, node, exit status and
 application result, then repeat for Harvest. Preserve schedules, suspension,
-commands, images and mounts. A full Tracker release applies both templates.
-If both templates are already live, granting the label enables both at once.
+commands, images and mounts. Verify both jobs on the worker before changing
+the full data import. A full Tracker release applies all three templates.
+Granting the label enables all matching templates already in the cluster.
 
-To roll back both, verify the worker identity and remove only the
+To roll back all three, verify the worker identity and remove only the
 `kubedev.io/tracker-nfs=jobs` label from that worker. Existing pods continue.
 Check the next scheduled pods on the primary. To revert only one job,
 restore its original `kubedev.io/tracker-nfs: "true"` node selector and
 remove its node affinity together. Keep the manifest in sync before the
 next release. Leave the NFS verification and exports in place.
+
+### Verify the full data import
+
+Before changing `php-download-all-data`, confirm that Harvest finished both
+the income download and the goal update on the worker. Check for active
+imports. Use the same placement-only patch as above. Observe the next
+scheduled run instead of starting another import. The three starts at
+minutes 25, 35 and 45 share Puppeteer request and result files. Harvest
+also updates goals at minute 30. Check for overlapping runs before retrying.
+
+Verify the Job owner, node, exit status, restarts and duration. Check the
+currency, browser price, Twelve Data and PSE steps, followed by portfolio
+statistics and goals. Compare requested, downloaded and imported counts
+within that run before the next batch replaces the files. A later batch
+can legitimately have no outstanding prices. Check for item errors even
+when the Job succeeded. Keep financial data and unfiltered logs private.
 
 ## Allow all Tracker pods
 

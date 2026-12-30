@@ -192,7 +192,7 @@ class Placement(unittest.TestCase):
         self.assertEqual(len(names), 17)
         log_only = {"php-work-report-generate", "php-redis-cache-gc"}
         admission = runpy.run_path(str(ROOT / "ansible/files/worker_cluster.py"))
-        eligible = {"php-monitoring-push-monitors", "php-harvest-download"}
+        eligible = {"php-monitoring-push-monitors", "php-harvest-download", "php-download-all-data"}
         self.assertEqual(admission["WORKER_JOBS"], eligible)
         self.assertTrue(eligible <= names)
         self.assertTrue(log_only | {"php-job-request-consumer", "php-notification-queue-consumer"} <= names)
