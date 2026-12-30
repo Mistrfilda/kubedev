@@ -93,7 +93,8 @@ class WorkerClusterTests(unittest.TestCase):
     def test_staged_worker_jobs(self):
         affinity = json.dumps(cluster.JOB_AFFINITY)
         name = "php-monitoring-push-monitors"
-        for job in ("php-monitoring-push-monitors", "php-harvest-download", "php-download-all-data"):
+        for job in ("php-monitoring-push-monitors", "php-harvest-download", "php-download-all-data",
+                    "php-download-dividends"):
             self.jobs.append(f"default|{job}|" + json.dumps({cluster.TRACKER: "true"}) + "||")
             self.check()
             self.jobs[-1] = f"default|{job}|||{affinity}"
@@ -101,7 +102,9 @@ class WorkerClusterTests(unittest.TestCase):
         for row in [f"default|php-daily|||{affinity}", f"default|{name}||second|{affinity}",
                     f"default|{name}|||{affinity.replace('jobs', 'untested')}", f"default|{name}|||",
                     f"default|php-download-all-data|||{affinity.replace('true', 'jobs')}",
-                    f"default|php-download-dividends|||{affinity}"]:
+                    f"default|php-download-dividends|||{affinity.replace('true', 'jobs')}",
+                    f"default|php-download-valuation-data|||{affinity}",
+                    f"default|php-job-request-consumer|||{affinity}"]:
             self.jobs = [row]
             with self.subTest(row=row), self.assertRaises(SystemExit):
                 self.check()

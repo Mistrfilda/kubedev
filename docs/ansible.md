@@ -69,6 +69,7 @@ to manage applications.
 - [x] Verify a complete price import after the [worker network fix](worker.md#verify-membership-and-network-access). The retry imported all six missing prices without duplicating the first five.
 - [x] Verify [monitoring and Harvest](worker.md#move-selected-tracker-jobs) on the worker. Both scheduled jobs completed on 30 December 2026 without restarts. Harvest finished the download and goal update.
 - [ ] After both checks, verify the first [full data import](worker.md#verify-the-full-data-import) on the worker.
+- [ ] Verify the first scheduled [dividend download and record processing](worker.md#verify-the-dividend-import) on the worker.
 
 ### 6. Automate backups and rehearse recovery
 
@@ -117,7 +118,7 @@ the running pods. Recheck the live bindings and node affinity before changing pl
 | [Gotenberg](../deployment/gotenberg-deployment.yaml) | Temporary `emptyDir`, HTTP health probes, no PVC | Prefer a MicroK8s worker. Keep the primary eligible and [verify rendering](gotenberg.md) from Tracker. |
 | [Valkey](valkey.md) | No PVC, but one in-memory instance holds both sessions and cache | Keep on the primary initially. Changing its pod template can restart it and log users out. |
 | [Tracker PHP](../deployment/my-portfolio-tracker-php-deployment.yaml), Nginx and Morris | All use NFS. PHP alone needs the separate read-only OAuth export. | Keep on the primary until the worker has access to each required export and passes permission tests. |
-| [Scheduled jobs](../cronjobs/my-portfolio-tracker-cronjobs.yaml) and [consumers](../cronjobs/my-portfolio-tracker-queues-consumers.yaml) | All 17 CronJobs mount the log PVC. Fifteen also mount the browser files PVC. | Verify monitoring, Harvest and the full data import in that order. Keep consumers and other jobs on the primary. |
+| [Scheduled jobs](../cronjobs/my-portfolio-tracker-cronjobs.yaml) and [consumers](../cronjobs/my-portfolio-tracker-queues-consumers.yaml) | All 17 CronJobs mount the log PVC. Fifteen also mount the browser files PVC. | Verify monitoring and Harvest first, then check the full data and dividend imports at their scheduled times. Keep consumers and other jobs on the primary. |
 | MariaDB, RabbitMQ, Uptime Kuma and registry | Each has its own local data. RabbitMQ's StatefulSet creates its claim from a template. | Keep on the primary. Verify backups and restore procedures before considering storage changes. |
 
 Before moving work, measure CPU, memory and disk pressure. Unconstrained pods
@@ -150,7 +151,7 @@ advertisement settings. Repeat the preview after an add-on change. Expect
 |---|---|---|
 | `kubedev.io/primary=true` | MariaDB, RabbitMQ, Uptime Kuma, registry and Valkey | Only the verified primary |
 | `kubedev.io/tracker-nfs=true` | PHP, Nginx, Morris and all 17 Tracker CronJobs | The primary and explicitly enabled workers with verified NFS access |
-| `kubedev.io/tracker-nfs=jobs` | Only `php-monitoring-push-monitors`, `php-harvest-download` and `php-download-all-data` | A verified worker with [limited scheduling enabled](worker.md#move-selected-tracker-jobs) |
+| `kubedev.io/tracker-nfs=jobs` | Only `php-monitoring-push-monitors`, `php-harvest-download`, `php-download-all-data` and `php-download-dividends` | A verified worker with [limited scheduling enabled](worker.md#move-selected-tracker-jobs) |
 
 The [deployment checks](../scripts/check-placement.py) reject a second primary or
 a Tracker worker without matching NFS verification. Update the primary checkout

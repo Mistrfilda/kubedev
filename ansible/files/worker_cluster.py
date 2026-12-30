@@ -10,7 +10,9 @@ import sys
 LOCKS = Path("/var/snap/microk8s/current/var/lock")
 PRIMARY = "kubedev.io/primary"
 TRACKER = "kubedev.io/tracker-nfs"
-WORKER_JOBS = {"php-monitoring-push-monitors", "php-harvest-download", "php-download-all-data"}
+WORKER_JOBS = {
+    "php-monitoring-push-monitors", "php-harvest-download", "php-download-all-data", "php-download-dividends",
+}
 JOB_AFFINITY = {
     "requiredDuringSchedulingIgnoredDuringExecution": {
         "nodeSelectorTerms": [{"matchExpressions": [{"key": TRACKER, "operator": "In", "values": ["true", "jobs"]}]}],

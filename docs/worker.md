@@ -156,11 +156,11 @@ existing scope automatically.
 ## Move selected Tracker jobs
 
 Use the limited scope for the first stage. It grants `kubedev.io/tracker-nfs=jobs`.
-Only `php-monitoring-push-monitors`, `php-harvest-download` and
-`php-download-all-data` in the
+Only `php-monitoring-push-monitors`, `php-harvest-download`,
+`php-download-all-data` and `php-download-dividends` in the
 [scheduled jobs](../cronjobs/my-portfolio-tracker-cronjobs.yaml) accept this
 value. They prefer it, with `true` on the primary as a fallback for new pods.
-The other 14 templates, including both consumers, and the web pods require
+The other 13 templates, including both consumers, and the web pods require
 `true`. A scheduling preference does not restart an interrupted task.
 
 ```bash
@@ -177,10 +177,10 @@ original node selector with the manifest's node affinity in a single patch.
 Wait for the next scheduled Job, check its owner, node, exit status and
 application result, then repeat for Harvest. Preserve schedules, suspension,
 commands, images and mounts. Verify both jobs on the worker before changing
-the full data import. A full Tracker release applies all three templates.
+the data and dividend imports. A full Tracker release applies all four templates.
 Granting the label enables all matching templates already in the cluster.
 
-To roll back all three, verify the worker identity and remove only the
+To roll back all four, verify the worker identity and remove only the
 `kubedev.io/tracker-nfs=jobs` label from that worker. Existing pods continue.
 Check the next scheduled pods on the primary. To revert only one job,
 restore its original `kubedev.io/tracker-nfs: "true"` node selector and
@@ -202,6 +202,20 @@ statistics and goals. Compare requested, downloaded and imported counts
 within that run before the next batch replaces the files. A later batch
 can legitimately have no outstanding prices. Check for item errors even
 when the Job succeeded. Keep financial data and unfiltered logs private.
+
+### Verify the dividend import
+
+`php-download-dividends` runs at 06:00 on Monday, Wednesday and Friday
+in the controller's time zone. Keep its schedule and use the next regular
+run. The import can send notifications and queue recalculations. Both this
+job and the full data import generate the Puppeteer request files.
+
+Check the Job owner, node, restarts and exit status. Before the next full
+data import overwrites the requests, compare the requested and archived
+asset IDs for that run without printing them. Check for missing results
+and scraper errors. A successful check can return zero dividend rows.
+Confirm that the JSON import and subsequent dividend record processing
+both finished, even if Kubernetes reports a successful Job.
 
 ## Allow all Tracker pods
 

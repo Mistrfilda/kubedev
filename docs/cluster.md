@@ -72,8 +72,8 @@ The [primary placement play](ansible.md#workload-placement) labels the Pi,
 restricts MetalLB announcements to the primary and pins the registry add-on.
 MariaDB, RabbitMQ, Uptime Kuma, Valkey and the registry
 require `kubedev.io/primary=true`. The primary also has `kubedev.io/tracker-nfs=true`
-for Tracker web, Morris and all 17 job templates. Monitoring, Harvest and the
-full data import prefer a [verified worker](worker.md#move-selected-tracker-jobs)
+for Tracker web, Morris and all 17 job templates. Monitoring, Harvest, the full
+data import and dividends prefer a [verified worker](worker.md#move-selected-tracker-jobs)
 with `kubedev.io/tracker-nfs=jobs` once their templates are deployed. The other
 templates still require `true`. Local services and MetalLB announcements
 stay on the primary.
