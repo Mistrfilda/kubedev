@@ -17,7 +17,8 @@
         that:
           - targets == [inventory_hostname] or (ansible_check_mode and targets == [])
           - pi_prepare_primary is undefined
-          - pi_worker is undefined and pi_prepare_worker_nfs is undefined and pi_enable_tracker_nfs is undefined
+          - pi_worker is undefined and pi_prepare_worker_nfs is undefined
+          - pi_enable_tracker_nfs is undefined and pi_enable_tracker_jobs is undefined
           - pi_nfs_clients is undefined and pi_nfs_membership is undefined
         fail_msg: Preview with --check and select one of pi_prepare_nfs, pi_test_nfs or pi_prepare_oauth_nfs with the primary alias.
         quiet: true

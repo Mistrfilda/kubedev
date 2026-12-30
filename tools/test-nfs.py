@@ -170,10 +170,21 @@ class Workers(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.clients("second")
 
+    def test_scoped_placement_needs_current_proof(self):
+        self.assertIsNone(self.clients("first")["tracker"])
+        for value in ("jobs", "true"):
+            with patch.dict(self.nodes[1]["metadata"]["labels"], {membership["TRACKER"]: value}):
+                self.assertEqual(self.clients("first")["tracker"], value)
+                self.assertEqual(self.clients()["clients"], [self.primary, self.ips["first"]])
+                with patch.dict(self.nodes[1]["metadata"], {"uid": "replacement"}), self.assertRaises(ValueError):
+                    self.clients()
+
     def test_reject_stale_unknown_or_ineligible_nodes(self):
         for obj, change in (
                 (self.nodes[1]["metadata"], {"uid": "replacement"}),
                 (self.nodes[2]["metadata"]["labels"], {membership["TRACKER"]: "true"}),
+                (self.nodes[2]["metadata"]["labels"], {membership["TRACKER"]: "jobs"}),
+                (self.nodes[1]["metadata"]["labels"], {membership["TRACKER"]: "unknown"}),
                 (self.nodes[2]["metadata"]["labels"], {"node-role.kubernetes.io/master": ""}),
                 (self.nodes[2]["spec"], {"unschedulable": True}),
                 (self.nodes[2]["status"]["conditions"][0], {"status": "False"}),

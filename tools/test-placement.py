@@ -4,6 +4,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -30,7 +31,7 @@ def project(pattern, fields):
 
 POD_FIELDS = '''
     "placement": (POD.nodeSelector // {}), "direct": (POD | has("nodeName")),
-    "affinity": (POD.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution // {}),
+    "affinity": (POD.affinity.nodeAffinity // {}),
     "mounts": [POD.containers[]?.volumeMounts[]?.name],
     "volumes": [POD.volumes[]? | select(.persistentVolumeClaim != null) |
         {"name": .name, "claim": .persistentVolumeClaim.claimName}]
@@ -99,12 +100,14 @@ class GuardChecks(unittest.TestCase):
         worker = self.node("b", **TRACKER, **{"node.kubernetes.io/microk8s-worker": "microk8s-worker"})
         worker["status"]["addresses"] = [{"type": "InternalIP", "address": "192.0.2.2"}]
         worker["metadata"]["uid"] = "current"
-        for marker in ("", "former:192.0.2.2", "current:192.0.2.4"):
-            worker["metadata"]["annotations"] = {"kubedev.io/nfs-verified": marker}
-            with self.assertRaisesRegex(ValueError, "NFS verification"):
-                self.guard.check_node([primary, worker], "a", False)
-        worker["metadata"]["annotations"]["kubedev.io/nfs-verified"] = "current:192.0.2.2"
-        self.guard.check_node([primary, worker], "a", False)
+        for value in ("true", "jobs"):
+            worker["metadata"]["labels"][self.guard.TRACKER] = value
+            for marker in ("", "former:192.0.2.2", "current:192.0.2.4"):
+                worker["metadata"]["annotations"] = {"kubedev.io/nfs-verified": marker}
+                with self.subTest(value=value, marker=marker), self.assertRaisesRegex(ValueError, "NFS verification"):
+                    self.guard.check_node([primary, worker], "a", False)
+            worker["metadata"]["annotations"]["kubedev.io/nfs-verified"] = "current:192.0.2.2"
+            self.guard.check_node([primary, worker], "a", False)
         for label in ("node.kubernetes.io/microk8s-controlplane", "node-role.kubernetes.io/control-plane",
                       "node-role.kubernetes.io/master"):
             worker["metadata"]["labels"][label] = ""
@@ -136,9 +139,9 @@ class GuardChecks(unittest.TestCase):
 
 
 class Placement(unittest.TestCase):
-    def check_pod(self, pod, selector, claims):
+    def check_pod(self, pod, selector, claims, affinity=None):
         self.assertFalse(pod["direct"], "nodeName bypasses the scheduler")
-        self.assertFalse(pod["affinity"], "Unexpected additional node restrictions")
+        self.assertEqual(pod["affinity"], affinity or {})
         self.assertEqual(pod["placement"], selector)
         self.assertCountEqual([v["claim"] for v in pod["volumes"]], claims)
         for volume in pod["volumes"]:
@@ -188,11 +191,18 @@ class Placement(unittest.TestCase):
         self.assertEqual(len(jobs), 17)
         self.assertEqual(len(names), 17)
         log_only = {"php-work-report-generate", "php-redis-cache-gc"}
+        admission = runpy.run_path(str(ROOT / "ansible/files/worker_cluster.py"))
+        eligible = {"php-monitoring-push-monitors", "php-harvest-download"}
+        self.assertEqual(admission["WORKER_JOBS"], eligible)
+        self.assertTrue(eligible <= names)
         self.assertTrue(log_only | {"php-job-request-consumer", "php-notification-queue-consumer"} <= names)
         for job in jobs:
             with self.subTest(job=job["name"]):
                 self.assertEqual((job["kind"], job["namespace"]), ("CronJob", "default"))
-                self.check_pod(job, TRACKER, [LOG] if job["name"] in log_only else [LOG, BROWSER])
+                if job["name"] in eligible:
+                    self.check_pod(job, {}, [LOG, BROWSER], admission["JOB_AFFINITY"])
+                else:
+                    self.check_pod(job, TRACKER, [LOG] if job["name"] in log_only else [LOG, BROWSER])
 
     def test_fresh_local_claims_are_dynamic(self):
         for app, ns in [("mariadb", "default"), ("uptime-kuma", "uptime-kuma")]:

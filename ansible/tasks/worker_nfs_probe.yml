@@ -1,6 +1,8 @@
 ---
 - name: Test the actual worker before verification or its first Tracker label
-  when: not pi_nfs_membership.verified or (pi_enable_tracker_nfs is defined and not pi_nfs_membership.labeled)
+  when: >-
+    not pi_nfs_membership.verified or
+    (pi_nfs_membership.tracker is none and (pi_enable_tracker_nfs is defined or pi_enable_tracker_jobs is defined))
   block:
     - name: Describe the isolated test without creating any Kubernetes resources
       ansible.builtin.debug:
@@ -77,7 +79,9 @@
         - name: Record the verified UID and IP, optionally permitting Tracker scheduling
           vars:
             proof: "{{ pi_nfs_membership.uid ~ ':' ~ pi_nfs_membership.ip }}"
-            labels: "{{ {'kubedev.io/tracker-nfs': 'true'} if pi_enable_tracker_nfs is defined else {} }}"
+            labels: >-
+              {{ {'kubedev.io/tracker-nfs': 'jobs'} if pi_enable_tracker_jobs is defined else
+                 {'kubedev.io/tracker-nfs': 'true'} if pi_enable_tracker_nfs is defined else {} }}
             patch:
               metadata:
                 uid: "{{ pi_nfs_membership.uid }}"

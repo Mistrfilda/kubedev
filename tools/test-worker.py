@@ -234,21 +234,58 @@ elif args != ['status','--wait-ready']: sys.exit(2)
         root = self.root
         (root / "joined").touch()
         shutil.copyfile(ANSIBLE / "worker-nfs.yml", root / "worker-nfs.yml")
-        for task in ("tasks/worker_nfs_clients.yml", "tasks/worker_nfs_probe.yml", "roles/nfs_csi/tasks/worker.yml"):
-            (root / task).parent.mkdir(parents=True, exist_ok=True)
-            (root / task).write_text("[]")
+        role = root / "roles/nfs_csi/tasks/worker.yml"
+        role.parent.mkdir(parents=True)
+        role.write_text("[]")
+        shutil.copyfile(ANSIBLE / "tasks/worker_nfs_probe.yml", root / "tasks/worker_nfs_probe.yml")
+        (root / "tasks/worker_nfs_clients.yml").write_text("""
+- ansible.builtin.set_fact:
+    pi_nfs_membership:
+      worker: second
+      uid: worker-uid
+      ip: 10.10.1.2
+      verified: true
+      tracker: "{{ existing_scope | default(none) }}"
+""")
+        fake = root / "kubectl"
+        fake.write_text(f"#!{sys.executable}\n" + """
+import json, sys
+args = sys.argv[1:]
+if args == ["get", "node", "second", "-o", "json"]:
+    print(json.dumps({"metadata": {"uid": "worker-uid", "resourceVersion": "23",
+                      "labels": {"kubernetes.io/hostname": "second", "node.kubernetes.io/microk8s-worker": "microk8s-worker"}},
+                      "spec": {}, "status": {"addresses": [{"type": "InternalIP", "address": "10.10.1.2"}],
+                                             "conditions": [{"type": "Ready", "status": "True"}]}}))
+else:
+    assert args[:5] == ["patch", "node", "second", "--type=merge", "-p"] and args[6:] == ["--dry-run=server"]
+    metadata = json.loads(args[5])["metadata"]
+    assert metadata["annotations"] == {"kubedev.io/nfs-verified": "worker-uid:10.10.1.2"}
+    assert metadata["uid"] == "worker-uid" and metadata["resourceVersion"] == "23"
+    with open("events", "a") as log:
+        print(metadata["labels"]["kubedev.io/tracker-nfs"], file=log)
+""")
+        fake.chmod(0o700)
         source = root.parent / "scripts/check-placement.py"
         installed = root / "deployed/scripts/check-placement.py"
         source.parent.mkdir()
         installed.parent.mkdir(parents=True)
         shutil.copyfile(ANSIBLE.parent / "scripts/check-placement.py", source)
         installed.write_text("# old version\n")
-        args = dict(name="worker-nfs.yml", pi_worker="second", pi_prepare_worker_nfs="second")
-        self.assertEqual(self.play("--check", **args), ["member", "proxy"])
-        args["pi_enable_tracker_nfs"] = "second"
-        self.assertEqual(self.play("--check", failure=True, **args), ["member", "proxy"])
+        args = dict(name="worker-nfs.yml", pi_worker="second", pi_prepare_worker_nfs="second", kubectl=[str(fake)])
+        events = ["member", "proxy"]
+        jobs = {"pi_enable_tracker_jobs": "second"}
+        full = {"pi_enable_tracker_nfs": "second"}
+        self.assertEqual(self.play("--check", **args), events)
+        for choice in (jobs, full):
+            self.assertEqual(self.play("--check", failure=True, **args, **choice), events)
         shutil.copyfile(source, installed)
-        self.assertEqual(self.play("--check", **args), ["member", "proxy"])
+        self.assertEqual(self.play("--check", **args, **jobs), events + ["jobs"])
+        self.assertEqual(self.play("--check", **args, **full), events + ["true"])
+        self.assertEqual(self.play("--check", existing_scope="jobs", **args, **jobs), events)
+        self.assertEqual(self.play("--check", existing_scope="jobs", **args), events)
+        for conflict in (jobs | full, {"pi_enable_tracker_jobs": "third"},
+                         full | {"existing_scope": "jobs"}, jobs | {"existing_scope": "true"}):
+            self.assertEqual(self.play("--check", failure=True, **args, **conflict), events)
 
 
 if __name__ == "__main__":

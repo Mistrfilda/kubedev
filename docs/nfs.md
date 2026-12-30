@@ -13,8 +13,8 @@ apply to future runs.
 
 **Verified on 30 December 2026.** The first worker passed the cross-node
 read/write test and the read-only OAuth mount check. The test namespace,
-claim, retained volume and temporary directory were removed. The worker
-has NFS access without the Tracker scheduling label.
+claim, retained volume and temporary directory were removed. Enabling
+[selected Tracker jobs](worker.md#move-selected-tracker-jobs) is a separate step.
 
 ## Preview from the Mac
 

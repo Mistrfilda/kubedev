@@ -147,13 +147,47 @@ ansible-playbook -i "$inventory" ansible/worker-nfs.yml -e "pi_worker=$worker" -
 ```
 
 **Stop here to keep Tracker on the primary.** Before allowing Tracker on
-the worker, ensure the primary's deployment checkout includes the updated
-[placement guard](../scripts/check-placement.py). The old guard rejects any
-worker with the Tracker label. Both the label preview and apply stop before
-changing exports if the script differs from the one on the Mac. Update the
-primary checkout separately.
+the worker, update the primary's checkout to match the reviewed revision on
+the Mac. Both the label preview and apply compare the [placement guard](../scripts/check-placement.py)
+before changing exports. Both scopes repeat the isolated NFS probe before the
+first grant. Choose one scope per worker. The play refuses to change an
+existing scope automatically.
 
-The following optional step repeats the probe before first granting
+## Move selected Tracker jobs
+
+Use the limited scope for the first stage. It grants `kubedev.io/tracker-nfs=jobs`.
+Only `php-monitoring-push-monitors` and `php-harvest-download` in the
+[scheduled jobs](../cronjobs/my-portfolio-tracker-cronjobs.yaml) accept this
+value. They prefer it, with `true` on the primary as a fallback for new pods.
+The other 15 templates, including both consumers, and the web pods require
+`true`. A scheduling preference does not restart an interrupted task.
+
+```bash
+ansible-playbook -i "$inventory" ansible/worker-nfs.yml -e "pi_worker=$worker" \
+  -e "pi_prepare_worker_nfs=$worker" -e "pi_enable_tracker_jobs=$worker" --check
+ansible-playbook -i "$inventory" ansible/worker-nfs.yml -e "pi_worker=$worker" \
+  -e "pi_prepare_worker_nfs=$worker" -e "pi_enable_tracker_jobs=$worker"
+```
+
+For a staged rollout from the old selectors, keep full releases paused.
+Change only the pod template placement of the monitoring CronJob in
+`default`. Preview the patch with `--dry-run=server`, then replace its
+original node selector with the manifest's node affinity in a single patch.
+Wait for the next scheduled Job, check its owner, node, exit status and
+application result, then repeat for Harvest. Preserve schedules, suspension,
+commands, images and mounts. A full Tracker release applies both templates.
+If both templates are already live, granting the label enables both at once.
+
+To roll back both, verify the worker identity and remove only the
+`kubedev.io/tracker-nfs=jobs` label from that worker. Existing pods continue.
+Check the next scheduled pods on the primary. To revert only one job,
+restore its original `kubedev.io/tracker-nfs: "true"` node selector and
+remove its node affinity together. Keep the manifest in sync before the
+next release. Leave the NFS verification and exports in place.
+
+## Allow all Tracker pods
+
+Only with separate approval, use the broader option on an unlabeled worker to grant
 `kubedev.io/tracker-nfs=true`. That label makes the worker eligible for
 **all** pods matching it, including new Tracker jobs and replacement web pods.
 It does not start a scraping job or force a rollout.

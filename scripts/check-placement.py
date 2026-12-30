@@ -40,7 +40,7 @@ def check_node(nodes, host, prepare, metallb_ip=None):
         other = node["metadata"]["labels"]
         if other.get("kubernetes.io/hostname") == host or other.get(PRIMARY) == "true":
             raise ValueError("Another node has the primary label or the primary hostname.")
-        if other.get(TRACKER) == "true":
+        if other.get(TRACKER) in ("true", "jobs"):
             worker = node["metadata"]
             addresses = [a["address"] for a in node["status"].get("addresses", []) if a["type"] == "InternalIP"]
             if (len(addresses) != 1 or not worker.get("uid") or worker.get("deletionTimestamp")

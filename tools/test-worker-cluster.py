@@ -25,8 +25,8 @@ class WorkerClusterTests(unittest.TestCase):
         self.primary = ["main", "primary-uid", "{}", "192.0.2.1", "True", "boot-a", "", ""]
         self.labels = {"kubernetes.io/hostname": "second", "node.kubernetes.io/microk8s-worker": "microk8s-worker"}
         self.worker = ["second", "other-uid", json.dumps(self.labels), "192.0.2.2", "True", "boot-b", "", ""]
-        self.workloads = ["default|mariadb|" + json.dumps({cluster.PRIMARY: "true"}) + "|"]
-        self.jobs = ["default|php-daily|" + json.dumps({cluster.TRACKER: "true"}) + "|"]
+        self.workloads = ["default|mariadb|" + json.dumps({cluster.PRIMARY: "true"}) + "||"]
+        self.jobs = ["default|php-daily|" + json.dumps({cluster.TRACKER: "true"}) + "||"]
         self.networks = ["10.0.0.0/16", "10.1.0.0/16"]
         self.nodes = [self.primary]
         self.calico = None
@@ -90,13 +90,25 @@ class WorkerClusterTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.check()
 
+    def test_staged_worker_jobs(self):
+        affinity = json.dumps(cluster.JOB_AFFINITY)
+        name = "php-monitoring-push-monitors"
+        self.jobs.extend([f"default|{name}|||{affinity}",
+                          "default|php-harvest-download|" + json.dumps({cluster.TRACKER: "true"}) + "||"])
+        self.check()
+        for row in [f"default|php-daily|||{affinity}", f"default|{name}||second|{affinity}",
+                    f"default|{name}|||{affinity.replace('jobs', 'untested')}", f"default|{name}|||"]:
+            self.jobs = [row]
+            with self.subTest(row=row), self.assertRaises(SystemExit):
+                self.check()
+
     def test_missing_selector_and_scheduler_bypass(self):
-        for row in ["default|php-daily||", "default|php-daily|{}|main", "default|php-worker||"]:
+        for row in ["default|php-daily|||", "default|php-daily|{}|main|", "default|php-worker|||"]:
             self.jobs = [row]
             with self.assertRaises(SystemExit):
                 self.check()
         self.jobs.clear()
-        self.workloads.append("rabbitmq-app|rabbitmq||")
+        self.workloads.append("rabbitmq-app|rabbitmq|||")
         with self.assertRaises(SystemExit):
             self.check()
 

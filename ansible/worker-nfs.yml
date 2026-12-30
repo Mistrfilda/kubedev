@@ -17,6 +17,8 @@
           - pi_worker in groups.get('workers', [])
           - pi_prepare_worker_nfs == pi_worker if pi_prepare_worker_nfs is defined else ansible_check_mode
           - pi_enable_tracker_nfs is undefined or (pi_enable_tracker_nfs == pi_worker and pi_prepare_worker_nfs is defined)
+          - pi_enable_tracker_jobs is undefined or (pi_enable_tracker_jobs == pi_worker and pi_prepare_worker_nfs is defined)
+          - pi_enable_tracker_nfs is undefined or pi_enable_tracker_jobs is undefined
           - pi_prepare_nfs is undefined and pi_prepare_oauth_nfs is undefined and pi_test_nfs is undefined
           - pi_nfs_clients is undefined and pi_nfs_membership is undefined
         fail_msg: Preview worker NFS first. Select the verified worker separately for storage and Tracker scheduling.
@@ -26,7 +28,7 @@
       ansible.builtin.import_tasks: tasks/cluster_identity.yml
 
     - name: Prevent an older deployment guard from blocking subsequent Tracker releases
-      when: pi_enable_tracker_nfs is defined
+      when: pi_enable_tracker_nfs is defined or pi_enable_tracker_jobs is defined
       block:
         - name: Inspect the placement guard used by releases on the primary
           ansible.builtin.stat:
@@ -49,6 +51,14 @@
 
     - name: Preserve previously verified clients and select only this worker
       ansible.builtin.import_tasks: tasks/worker_nfs_clients.yml
+
+    - name: Refuse implicit changes to existing Tracker permissions
+      ansible.builtin.assert:
+        that:
+          - pi_enable_tracker_jobs is undefined or pi_nfs_membership.tracker in [none, 'jobs']
+          - pi_enable_tracker_nfs is undefined or pi_nfs_membership.tracker in [none, 'true']
+        quiet: true
+        fail_msg: Review and remove the existing Tracker label before selecting a different scope.
 
   tasks:
     - name: Verify the existing storage installation and extend its allowlist

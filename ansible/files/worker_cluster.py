@@ -10,6 +10,16 @@ import sys
 LOCKS = Path("/var/snap/microk8s/current/var/lock")
 PRIMARY = "kubedev.io/primary"
 TRACKER = "kubedev.io/tracker-nfs"
+WORKER_JOBS = {"php-monitoring-push-monitors", "php-harvest-download"}
+JOB_AFFINITY = {
+    "requiredDuringSchedulingIgnoredDuringExecution": {
+        "nodeSelectorTerms": [{"matchExpressions": [{"key": TRACKER, "operator": "In", "values": ["true", "jobs"]}]}],
+    },
+    "preferredDuringSchedulingIgnoredDuringExecution": [{
+        "weight": 100,
+        "preference": {"matchExpressions": [{"key": TRACKER, "operator": "In", "values": ["jobs"]}]},
+    }],
+}
 PLACEMENT = {
     ("default", "mariadb"): PRIMARY,
     ("rabbitmq-app", "rabbitmq"): PRIMARY,
@@ -90,10 +100,14 @@ def check(context, primary, primary_ip, worker, worker_ip, wrapper):
 
     for resource, template in [("deployments,statefulsets", "spec.template.spec"),
                                ("cronjobs.batch", "spec.jobTemplate.spec.template.spec")]:
-        for namespace, name, selector, direct in rows(resource, "metadata.namespace", "metadata.name",
-                                                       template + ".nodeSelector", template + ".nodeName"):
+        for namespace, name, selector, direct, affinity in rows(
+                resource, "metadata.namespace", "metadata.name", template + ".nodeSelector",
+                template + ".nodeName", template + ".affinity.nodeAffinity"):
             expected = PLACEMENT.get((namespace, name))
             if resource == "cronjobs.batch" and namespace == "default" and name.startswith("php-"):
+                # The original selector remains valid during a staged rollout or rollback.
+                if name in WORKER_JOBS and not direct and not selector and json.loads(affinity or "{}") == JOB_AFFINITY:
+                    continue
                 expected = TRACKER
             if expected:
                 require(not direct and json.loads(selector or "{}") == {expected: "true"},

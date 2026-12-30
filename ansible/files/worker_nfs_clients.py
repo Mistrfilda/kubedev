@@ -35,15 +35,16 @@ def clients(nodes, primary, address, workers, selected):
         if (labels.get("node.kubernetes.io/microk8s-worker") != "microk8s-worker"
                 or {"kubedev.io/primary", "node.kubernetes.io/microk8s-controlplane",
                     "node-role.kubernetes.io/control-plane", "node-role.kubernetes.io/master"} & labels.keys()
-                or not uid or proof not in (None, f"{uid}:{ip}") or (TRACKER in labels and not proof)):
+                or not uid or proof not in (None, f"{uid}:{ip}")
+                or (TRACKER in labels and (not proof or labels[TRACKER] not in ("true", "jobs")))):
             raise ValueError("Conflicting NFS worker")
         if proof or name == selected:
             allowed.append(ip)
         if name == selected:
-            if (node["spec"].get("unschedulable") or labels.get(TRACKER) not in (None, "true")
+            if (node["spec"].get("unschedulable")
                     or not any(c["type"] == "Ready" and c["status"] == "True" for c in node["status"]["conditions"])):
                 raise ValueError("Worker unavailable")
-            result.update(worker=name, ip=ip, uid=uid, verified=bool(proof), labeled=TRACKER in labels)
+            result.update(worker=name, ip=ip, uid=uid, verified=bool(proof), tracker=labels.get(TRACKER))
     result["clients"] = [address, *sorted(allowed[1:])]
     return result
 
