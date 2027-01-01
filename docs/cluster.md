@@ -1,11 +1,11 @@
 # MicroK8s on Raspberry Pi
 
-This overview describes the cluster as verified on 25 December 2026, with the
-worker, storage, OS, networking and registry updated on 30 December 2026.
+The [MicroK8s upgrade](k8s-update.md) and add-on versions were verified on
+1 January 2027. Hardware, OS and storage details date from December 2026.
 Both Pis use [console boot](../ansible/README.md#run-the-pis-as-headless-servers)
 and [Kubernetes Dashboard](ansible.md#retire-kubernetes-dashboard) was removed
-on 31 December 2026. Before making a
-change, compare the current state of the node with the relevant manifest. The
+on 31 December 2026. Before making a change, compare the current state of
+the node with the relevant manifest. The
 [original setup guide](init.md) covers an older version of MicroK8s. If you need to
 replace the board or drive, see the [recovery checklist](raspberry-pi-recovery.md).
 
@@ -15,8 +15,10 @@ replace the board or drive, see the [recovery checklist](raspberry-pi-recovery.m
 |---|---|
 | Hardware | Two ARM64 Raspberry Pi 5 boards, each with 8 GB RAM and one NVMe drive |
 | Operating system | Debian 13.8 Trixie, Pi kernel `6.18.65+rpt-rpi-2712`, `/boot/firmware` on VFAT, `/` on ext4, cgroups v2 |
-| Kubernetes | One control plane and one worker, MicroK8s 1.36.2, `1.36/stable` channel, containerd, Calico |
-| Registry | The build machine and all local image references use the primary's LAN address on port 32000. |
+| Kubernetes | One control plane and one worker, MicroK8s 1.37.4, `1.37/stable` channel, containerd |
+| Networking | Calico 3.29.3, CoreDNS 1.15.0, MetalLB 0.16.2 and Traefik 3.8.3 |
+| System add-ons | Metrics Server 0.9.1 and hostpath provisioner 1.6.0 |
+| Registry | Distribution 3.1.2 on the primary. The build machine and workloads use its LAN address on port 32000. |
 
 Keep network details, SSH access, checkout paths and local endpoints in
 `docs/cluster.local.md` using the [settings template](cluster.local.example.md).
@@ -40,7 +42,7 @@ git rev-parse --short HEAD
 The Pi's 6.18.65 kernel lacks the legacy `ip_tables` module. MicroK8s runs
 kube-proxy with `--proxy-mode=nftables` in
 `/var/snap/microk8s/current/args/kube-proxy`. Calico uses `iptables-nft`
-for its own rules. On Kubernetes 1.36, [nftables mode](https://kubernetes.io/docs/reference/networking/virtual-ips/#nftables-proxy-mode)
+for its own rules. In this cluster [nftables mode](https://kubernetes.io/docs/reference/networking/virtual-ips/#nftables-proxy-mode)
 does not expose NodePorts on loopback. Check the registry at
 `http://<primary-lan-ip>:32000/v2/` from the primary and each new worker.
 

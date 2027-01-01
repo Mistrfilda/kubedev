@@ -26,8 +26,13 @@ Older versions outside the retention policy may no longer be available for rollb
 Cleanup runs in two stages. Deleting manifests removes references to old images.
 **Garbage collection then removes unused data from disk.** Use both flags for
 routine maintenance because `--apply` alone does not free disk space.
-The script temporarily switches the registry to read-only mode, restarts it and
-restores write access. Schedule cleanup outside builds, pushes and deployments.
+With both flags, the script checks for exactly one readable, nonempty registry
+configuration before deleting manifests. It supports `/etc/docker/registry/config.yml`
+on Distribution 2 and `/etc/distribution/config.yml` on
+[Distribution 3](https://github.com/distribution/distribution/releases/tag/v3.0.0).
+It temporarily switches the registry to read-only mode, rechecks the configuration
+path after the rollout and restores the previous write mode after garbage collection.
+Schedule cleanup outside builds, pushes and deployments.
 Even image pulls can briefly fail during the restart.
 Registry cleanup is currently manual. Run it after many deployments or when
 the registry grows.

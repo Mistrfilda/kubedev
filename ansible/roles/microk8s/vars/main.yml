@@ -1,7 +1,7 @@
 ---
 pi_snapd_socket: /run/snapd.socket
 pi_snap_data: /var/snap/microk8s
-# The 1.36 install hook prefers these launch files over SNAP_COMMON.
+# The snap install hook prefers these launch files over SNAP_COMMON.
 pi_snap_launch_overrides:
   - /etc/microk8s.yaml
   - /root/snap/microk8s/common/.microk8s.yaml

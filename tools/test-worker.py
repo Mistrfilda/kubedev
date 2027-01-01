@@ -95,7 +95,7 @@ class Enrollment(unittest.TestCase):
         worker = root / "worker.yml"
         worker.write_text(worker.read_text().split("    - name: Confirm that the primary can reach")[0])
         (root / "tasks/identity.yml").write_text(json.dumps([{"ansible.builtin.assert": {
-            "that": "inventory_hostname in ['first', 'second']"}}]))
+            "that": ["inventory_hostname in ['first', 'second']", "pi_microk8s_channel == '1.37/stable'"]}}]))
         (root / "tasks/cluster_identity.yml").write_text("[]")
 
         def facts(name, **values):

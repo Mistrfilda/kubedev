@@ -424,11 +424,11 @@ ansible-playbook -i "$inventory" ansible/microk8s.yml --check
 - On a clean primary or worker the role writes a [launch configuration](https://canonical.com/microk8s/docs/add-launch-config)
   to `/var/snap/microk8s/common/.microk8s.yaml` before installing the snap.
   It sets `extraKubeProxyArgs` to use `--proxy-mode=nftables` and keeps the
-  [MicroK8s 1.36 DNS defaults](https://github.com/canonical/microk8s/blob/1.36/microk8s-resources/microk8s.default.yaml).
+  [MicroK8s 1.37 DNS defaults](../ansible/roles/microk8s/tasks/snap.yml).
   Existing snap data or a higher-priority launch file in `/etc/microk8s.yaml`
   or `/root/snap/microk8s/common/.microk8s.yaml` blocks a fresh installation.
 - On the existing Pi, the play expects an active classic snap on the configured
-  `1.36/stable` channel. It tolerates older inactive revisions. A disabled installation,
+  `1.37/stable` channel. It tolerates older inactive revisions. A disabled installation,
   a different channel or release, or leftover data without a snap stops the play.
   After startup the [proxy check](../ansible/roles/microk8s/tasks/proxy.yml) requires
   the local kube-proxy to report `nftables`. It leaves existing settings untouched.
@@ -506,6 +506,9 @@ On a clean primary, [install Traefik with Helm](../helm/traefik/README.md) in th
 [DNS and HTTP from the LAN](ingress.md#verify-from-the-lan) once Tracker is ready.
 
 ### Retire Kubernetes Dashboard
+
+This procedure applies to an older core catalog that still lists Dashboard.
+Skip it on the current catalog, which no longer ships that add-on.
 
 The primary setup keeps metrics-server for `kubectl top` and leaves any existing
 Kubernetes Dashboard installation alone. Before retiring Dashboard, remove its
@@ -622,7 +625,7 @@ cause an automatic drain, reset or deletion.
 - Check time synchronization, install snapd and the tools needed by each role.
   Keep the host backup, monitoring and release tools on the primary.
   Match the primary's verified MicroK8s release series and channel on new nodes.
-  The last observation was `1.36/stable`. Compare
+  The [target channel](k8s-update.md) is `1.37/stable`. Compare
   installed revisions before joining. Keep [version upgrades](https://canonical.com/microk8s/docs/upgrading)
   separate from normal convergence. Track automatic snap refreshes.
 - Use `/snap/bin/microk8s` in non-interactive tasks. Restart services only on relevant

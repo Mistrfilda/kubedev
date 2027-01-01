@@ -57,7 +57,9 @@ workers:
 
 On a clean worker the [MicroK8s role](ansible.md#prepare-microk8s) sets
 [nftables](cluster.md#routing-and-services) before the first start. This lets
-MicroK8s 1.36 run on the Pi's 6.18.65 kernel without legacy `ip_tables`.
+MicroK8s run on the Pi's 6.18.65 kernel without legacy `ip_tables`.
+Verify the primary is on the [target channel](k8s-update.md) `1.37/stable`
+before adding a worker.
 The play checks the running proxy on the primary and on the new worker before
 requesting an invitation. A failed check stops enrollment. Inspect any partial
 installation on the worker before retrying.

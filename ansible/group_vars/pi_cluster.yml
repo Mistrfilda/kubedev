@@ -15,4 +15,4 @@ pi_primary_packages:
   - jq
 pi_worker_packages:
   - nfs-common
-pi_microk8s_channel: 1.36/stable
+pi_microk8s_channel: 1.37/stable

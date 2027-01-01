@@ -705,10 +705,11 @@ esac
                 self.assertEqual(cmdline.read_bytes(), (base + suffix).encode())
 
     def test_microk8s_snap(self):
-        channel = "1.36/stable"
-        active = {"name": "microk8s", "status": "active", "version": "v1.36.2",
+        channel = "1.37/stable"
+        active = {"name": "microk8s", "status": "active", "version": "v1.37.4",
                   "tracking-channel": channel, "confinement": "classic"}
-        inactive = dict(active, status="installed", version="v1.36.1")
+        previous = active | {"version": "v1.36.2", "tracking-channel": "1.36/stable"}
+        inactive = dict(previous, status="installed")
         calls = self.directory / "calls"
         snap = self.directory / "snap"
         snap.write_text('#!/bin/sh\nset -e\n'
@@ -782,8 +783,8 @@ addons:
         self.assertIn("changed=0", self.check_playbook("localhost,", playbook))
         self.assertEqual(launch.read_text(), "existing configuration\n")
 
-        for revisions in ([inactive], [active | {"tracking-channel": "1.35/stable"}],
-                          [dict(active, version="v1.35.4")], "unavailable", []):
+        for revisions in ([inactive], [previous], [active | {"tracking-channel": "1.36/stable"}],
+                          [dict(active, version="v1.36.2")], "unavailable", []):
             with self.subTest(revisions=revisions):
                 self.check_playbook("localhost,", playbook, reject=True)
         self.assertEqual(launch.read_text(), "existing configuration\n")
@@ -832,7 +833,7 @@ root = Path(__file__).parent
 scenario = (root / "scenario").read_text()
 calls = root / "enabled"
 enabled = {"dns", "hostpath-storage", "helm3", "metrics-server", "registry"}
-core = enabled | {"community", "metallb", "ingress", "dashboard"}
+core = enabled | {"community", "metallb", "ingress"}
 if scenario == "fresh":
     enabled.clear()
 if calls.exists():
@@ -840,6 +841,7 @@ if calls.exists():
 if scenario == "conflict" or (scenario == "late-conflict" and "metallb" in enabled):
     enabled.add("ingress")
 if scenario == "community":
+    core.add("dashboard")
     enabled.update(["community", "traefik"])
 if scenario == "helm":
     core.remove("community")

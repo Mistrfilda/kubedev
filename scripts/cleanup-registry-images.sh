@@ -541,12 +541,6 @@ delete_repository_manifests() {
     done < "$delete_digests"
 }
 
-for repository in "${REPOSITORIES[@]}"; do
-    delete_repository_manifests "$repository"
-done
-
-log "Manifest deletion complete."
-
 set_registry_read_only() {
     local env_name
     local maintenance
@@ -616,8 +610,27 @@ ready_registry_pod() {
     die "Registry did not provide exactly one ready pod with a working exec connection"
 }
 
+registry_gc_config() {
+    local v2=/etc/docker/registry/config.yml
+    local v3=/etc/distribution/config.yml
+    local config
+
+    # Inspect file metadata only. Never guess a path or retry a failed GC.
+    config="$("${KUBECTL_COMMAND[@]}" -n container-registry exec "$1" -- sh -ec '
+        for path do
+            [ -e "$path" ] || continue
+            [ -f "$path" ] && [ -r "$path" ] && [ -s "$path" ] || exit 1
+            printf "%s\n" "$path"
+        done
+    ' sh "$v2" "$v3")" || die "Cannot verify the registry configuration"
+    [[ "$config" == "$v2" || "$config" == "$v3" ]] ||
+        die "Expected exactly one standard Distribution 2 or 3 configuration"
+    printf '%s\n' "$config"
+}
+
 run_registry_garbage_collection() {
     local registry_pod
+    local config
     local gc_log="$WORK_DIR/registry-garbage-collection.log"
     local write_status
 
@@ -626,6 +639,8 @@ run_registry_garbage_collection() {
 
     # exec deployment/registry can select the old pod while it is terminating.
     registry_pod="$(ready_registry_pod)"
+    config="$(registry_gc_config "$registry_pod")"
+    [[ "$config" == "$1" ]] || die "Registry configuration path changed during the rollout"
     # Verify the API refuses writes before deleting any blobs.
     write_status="$("${CURL[@]}" --output /dev/null --write-out '%{http_code}' \
         --request POST "${REGISTRY_URL}/v2/${REPOSITORIES[0]}/blobs/uploads/")"
@@ -633,7 +648,7 @@ run_registry_garbage_collection() {
         die "Registry did not reject an upload in read-only mode (HTTP ${write_status})"
     log "Running registry garbage collection in ${registry_pod}..."
     if ! "${KUBECTL_COMMAND[@]}" -n container-registry exec "$registry_pod" -- \
-        registry garbage-collect /etc/docker/registry/config.yml > "$gc_log" 2>&1; then
+        registry garbage-collect "$config" > "$gc_log" 2>&1; then
         cat "$gc_log" >&2
         die "Registry garbage collection failed"
     fi
@@ -654,7 +669,19 @@ run_registry_garbage_collection() {
 }
 
 if [[ "$RUN_GARBAGE_COLLECTION" == true ]]; then
-    run_registry_garbage_collection
+    # Fail before deleting manifests if GC cannot identify the registry configuration.
+    registry_pod="$(ready_registry_pod)"
+    registry_config="$(registry_gc_config "$registry_pod")"
+fi
+
+for repository in "${REPOSITORIES[@]}"; do
+    delete_repository_manifests "$repository"
+done
+
+log "Manifest deletion complete."
+
+if [[ "$RUN_GARBAGE_COLLECTION" == true ]]; then
+    run_registry_garbage_collection "$registry_config"
 else
     log "Disk space is not reclaimed until garbage collection runs."
     log "Use --apply --garbage-collect during a registry maintenance window."

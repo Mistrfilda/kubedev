@@ -20,6 +20,13 @@ ansible-playbook -i "$inventory" ansible/site.yml -e pi_prepare_primary=pi_a
 If prompted, reboot manually and rerun the same command. Repeat the preview
 after setup. Existing cron jobs stay active. New schedules require separate opt-ins.
 
+Both Pis use the [shared MicroK8s channel](group_vars/pi_cluster.yml) `1.37/stable`.
+Ansible installs the snap only on a clean host. If the installed version or channel
+does not match, it stops for a [manual upgrade](../docs/k8s-update.md). Check
+the running kube-proxy mode (`nftables`) on both nodes and verify cluster DNS
+after upgrading. The [Dashboard removal play](disable-dashboard.yml) is only for
+legacy installations that still list the Dashboard add-on in the core catalog.
+
 After the primary has Helm 3 and MetalLB, [install or verify Traefik](../helm/traefik/README.md)
 manually on the primary. Confirm its dedicated address before running `placement.yml`.
 Ansible leaves Traefik installation and upgrades to the operator.

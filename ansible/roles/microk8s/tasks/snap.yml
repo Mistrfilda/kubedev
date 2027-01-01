@@ -38,7 +38,7 @@
       become: true
       when: not ansible_check_mode
 
-    # A custom launch file replaces the bundled 1.36 defaults, including DNS.
+    # A custom launch file replaces the bundled defaults, including DNS.
     - name: Select nftables before kubelite starts for the first time
       ansible.builtin.copy:
         dest: "{{ pi_snap_data }}/common/.microk8s.yaml"

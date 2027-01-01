@@ -53,7 +53,7 @@ curl -q -fsSL --proto '=https' -o "$chart" \
   https://traefik.github.io/charts/traefik/traefik-43.4.0.tgz
 printf '%s  %s\n' 5a76c662e184b27149eb920fdefe45a1cc32f8bd564fbaa5b861f5112daa9233 "$chart" | sha256sum --check
 values=(-f helm/traefik/values.yaml --skip-crds --set-string "service.spec.loadBalancerIP=${METALLB_IP:?}")
-"${h[@]}" template traefik "$chart" --kube-version 1.36.2 "${values[@]}"
+"${h[@]}" template traefik "$chart" --kube-version 1.37.4 "${values[@]}"
 ```
 
 **Existing release.** Review the preview before the second command. A server
