@@ -1,7 +1,10 @@
 # MicroK8s on Raspberry Pi
 
 This overview describes the cluster as verified on 25 December 2026, with the
-worker, storage, OS, networking and registry updated on 30 December 2026. Before making a
+worker, storage, OS, networking and registry updated on 30 December 2026.
+Both Pis use [console boot](../ansible/README.md#run-the-pis-as-headless-servers)
+and [Kubernetes Dashboard](ansible.md#retire-kubernetes-dashboard) was removed
+on 31 December 2026. Before making a
 change, compare the current state of the node with the relevant manifest. The
 [original setup guide](init.md) covers an older version of MicroK8s. If you need to
 replace the board or drive, see the [recovery checklist](raspberry-pi-recovery.md).
@@ -60,7 +63,7 @@ repository contains the Nginx configuration and builds both images.
 | `gotenberg` | [Gotenberg](gotenberg.md) renders PDFs and screenshots inside the cluster. It prefers a worker and can run on the primary. |
 | `uptime-kuma` | [Uptime Kuma](uptime-kuma.md) monitors services and consumers. |
 | `traefik`, `metallb-system` | Ingress controller and IP allocation for LoadBalancer Services |
-| `container-registry`, `kube-system` | Registry, DNS, dashboard, metrics-server and hostpath provisioner |
+| `container-registry`, `kube-system` | Registry, DNS, metrics-server and hostpath provisioner |
 
 The cluster assigns NodePorts to RabbitMQ, Morris and Uptime Kuma. After restoring
 a Service, check its ports in the Services listing and verify the clients and monitors

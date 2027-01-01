@@ -1,0 +1,70 @@
+---
+- name: Read the default boot target
+  ansible.builtin.command: systemctl get-default
+  register: pi_boot_target
+  changed_when: false
+  check_mode: false
+
+- name: Require a normal console or desktop boot target
+  ansible.builtin.assert:
+    that: pi_boot_target.stdout in ['multi-user.target', 'graphical.target']
+    fail_msg: Review the custom boot target before configuring this Pi as a server.
+    quiet: true
+
+- name: Identify installed systemd units including sockets and paths
+  ansible.builtin.command: systemctl list-unit-files --no-legend --no-pager --full
+  register: pi_unit_files
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Select only installed optional units in shutdown order
+  vars:
+    installed: "{{ pi_unit_files.stdout_lines | map('split') | map('first') | list }}"
+    optional_units:
+      - wayvnc-control.service
+      - wayvnc.service
+      - cups-browsed.service
+      - cups.path
+      - cups.socket
+      - cups.service
+      - ModemManager.service
+      - bluetooth.service
+      - colord.service
+      - triggerhappy.socket
+      - triggerhappy.service
+  ansible.builtin.set_fact:
+    pi_headless_units: "{{ optional_units | select('in', installed) | list }}"
+
+- name: Check for custom unit files or drop-ins before masking services
+  vars:
+    masked_units: >-
+      {{ pi_unit_files.stdout_lines | map('split') | selectattr('1', 'equalto', 'masked') | map('first') | list }}
+    pending: "{{ pi_headless_units | difference(masked_units) }}"
+  ansible.builtin.command:
+    argv: "{{ ['systemctl', 'show', '-p', 'FragmentPath', '-p', 'DropInPaths'] + pending }}"
+  register: pi_unit_paths
+  changed_when: false
+  check_mode: false
+  failed_when: pi_unit_paths.rc != 0 or '/etc/systemd/' in pi_unit_paths.stdout
+  when: pending | length > 0
+
+- name: Preview the switch to console boot
+  ansible.builtin.debug:
+    msg: The next boot will use multi-user.target.
+  changed_when: true
+  when: ansible_check_mode and pi_boot_target.stdout == 'graphical.target'
+
+- name: Select console boot without changing the current session
+  ansible.builtin.command: systemctl set-default multi-user.target
+  become: "{{ not ansible_check_mode }}"
+  when: not ansible_check_mode and pi_boot_target.stdout == 'graphical.target'
+
+# Masking also blocks activation by D-Bus. Leave missing units alone on Lite images.
+- name: Stop and mask optional desktop services
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    masked: true
+    state: stopped
+  become: "{{ not ansible_check_mode }}"
+  loop: "{{ pi_headless_units }}"

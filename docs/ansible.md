@@ -275,7 +275,7 @@ On a clean Pi the preview stops when a later stage needs software or settings th
 would only be present after applying changes. Review the stopping point and the
 remaining stages before proceeding.
 
-1. [Base setup](#apply-base-settings) installs packages and configures time and memory cgroups.
+1. [Base setup](#apply-base-settings) installs packages and configures console boot, optional services, time and memory cgroups.
 2. [MicroK8s setup](#prepare-microk8s) installs a missing snap, grants the SSH user cluster administration and configures registry access.
 3. [Primary add-ons](#prepare-primary-add-ons) enable missing components, including the registry and ingress. Check the reserved MetalLB address first.
 4. [Host maintenance](#prepare-host-maintenance) prepares the checkout and private downloader. Existing cron jobs remain active and will use the installed files.
@@ -310,7 +310,8 @@ ansible-playbook -i "$inventory" ansible/audit.yml --check
 
 **Base preview.** On a clean OS, run this after [first boot](#first-boot-and-ssh-access)
 and inventory validation. It also works on the running primary. The [playbook](../ansible/bootstrap.yml)
-checks packages, time settings and memory cgroups without sudo or a reboot. It requires
+checks packages, console boot, optional services, time settings and memory cgroups
+without sudo or a reboot. It requires
 `python3-apt`, current APT indexes, a time provider recognized by `timedatectl`,
 cgroups v2 and the Pi's VFAT partition mounted at `/boot/firmware`.
 
@@ -376,6 +377,11 @@ ansible-playbook -i "$inventory" ansible/bootstrap.yml -e pi_install_packages=pi
 and enable the existing [time synchronization service](https://manpages.debian.org/bookworm/systemd/timedatectl.1.en.html)
 if needed. The role waits for synchronization before editing the boot file. On timeout,
 check connectivity and the NTP provider. Review cron schedules after a time zone change.
+
+The same role prepares both primary and worker Pis for [headless operation](../ansible/README.md#run-the-pis-as-headless-servers).
+It stops and masks the listed desktop and peripheral units if installed, including
+WayVNC. Use SSH for the apply. On a running cluster, use the separate
+[headless play](../ansible/headless.yml) to change just these settings.
 
 ```bash
 ansible-playbook -i "$inventory" ansible/bootstrap.yml -e pi_configure_base=pi_a
@@ -458,7 +464,7 @@ ansible-playbook -i "$inventory" ansible/primary.yml --check
 ```
 
 Review `missing_addons` and the ingress message. The [role](../ansible/roles/primary/tasks/addons.yml)
-plans DNS, hostpath storage, Helm 3, metrics-server, dashboard, the [built-in registry](https://canonical.com/microk8s/docs/registry-built-in),
+plans DNS, hostpath storage, Helm 3, metrics-server, the [built-in registry](https://canonical.com/microk8s/docs/registry-built-in),
 the community repository, MetalLB and [community Traefik](https://canonical.com/microk8s/docs/addon-traefik).
 The separate [core ingress add-on](https://canonical.com/microk8s/docs/addon-ingress) also uses Traefik
 on this release. The play stops if core ingress is active.
@@ -492,6 +498,29 @@ Repeat the preview and expect `missing_addons: []` and `changed=0`. Run
 [placement](#workload-placement) and verify image pulls before
 [restoring applications](raspberry-pi-recovery.md#recovery-steps). Check
 [DNS and HTTP from the LAN](ingress.md#verify-from-the-lan) once Tracker is ready.
+
+### Retire Kubernetes Dashboard
+
+The primary setup keeps metrics-server for `kubectl top` and leaves any existing
+Kubernetes Dashboard installation alone. Before retiring Dashboard, remove its
+monitor and any direct status page links in the Uptime Kuma UI. Remove the same
+entries from the private YAML to prevent recreation during a restore.
+The [Kuma play](uptime-kuma.md#edit-and-apply) does not delete omitted monitors.
+Verify that Kuma has stopped checking the endpoint and run its preview.
+
+Preview the [standalone play](../ansible/disable-dashboard.yml), then use the exact
+primary alias to remove Dashboard, its NodePort Service and its metrics scraper.
+The play stops if the MicroK8s disable hook would also delete legacy monitoring
+resources. Check those resources separately before continuing.
+
+```bash
+ansible-playbook -i "$inventory" ansible/disable-dashboard.yml --check
+ansible-playbook -i "$inventory" ansible/disable-dashboard.yml -e pi_disable_dashboard=pi_a
+ansible-playbook -i "$inventory" ansible/disable-dashboard.yml --check
+```
+
+Expect `changed=0` on the last preview. Verify `/snap/bin/microk8s kubectl top nodes`
+on the primary and confirm both nodes still report usage.
 
 ### Prepare host maintenance
 
@@ -604,7 +633,7 @@ cause an automatic drain, reset or deletion.
   data, checkout changes and active schedules.
 - On a **replacement host**, follow the [recovery checklist](raspberry-pi-recovery.md).
   Prepare the primary before admitting workers. Restore the required add-ons and
-  configuration for DNS, hostpath storage, local registry, metrics, dashboard, Helm,
+  configuration for DNS, hostpath storage, local registry, metrics-server, Helm,
   community add-ons, Traefik and MetalLB. Verify each dependency before restoring
   images and data. Keep application writers and scheduled jobs stopped until the
   data checks pass. Re-establish worker membership explicitly if cluster identity changes.

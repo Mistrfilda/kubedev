@@ -55,9 +55,10 @@ class AnsibleTests(unittest.TestCase):
 
     def test_public_example(self):
         self.check_playbook(EXAMPLE)
-        for playbook in ("audit.yml", "bootstrap.yml", "apt.yml", "microk8s.yml", "primary.yml", "maintenance.yml",
+        for playbook in ("audit.yml", "bootstrap.yml", "apt.yml", "microk8s.yml", "primary.yml",
+                         "disable-dashboard.yml", "maintenance.yml",
                          "site.yml", "uptime-kuma.yml", "nfs.yml", "placement.yml", "ingress-wifi.yml", "worker-preflight.yml",
-                         "worker.yml", "worker-verify.yml", "worker-test.yml", "worker-nfs.yml"):
+                         "worker.yml", "worker-verify.yml", "worker-test.yml", "worker-nfs.yml", "headless.yml"):
             with self.subTest(playbook=playbook):
                 self.check_playbook(EXAMPLE, playbook, "--syntax-check")
 
@@ -577,6 +578,57 @@ esac
         self.assertIn("changed=0", self.check_playbook("localhost,", playbook))
         self.assertEqual(changes.read_text().splitlines(), expected)
 
+    def test_headless(self):
+        self.check_playbook(EXAMPLE, "headless.yml", reason="Preview with --check")
+        self.check_playbook(EXAMPLE, "headless.yml", "-e", "pi_headless=pi_b", reason="Preview with --check")
+        self.check_playbook(EXAMPLE, "headless.yml", "--check", reason="Use the private inventory")
+
+        # Model a partially provisioned Pi. Only the stub is on the task PATH.
+        systemctl = self.directory / "systemctl"
+        systemctl.write_text("""#!/bin/sh
+case "$1" in
+    get-default)
+        if test -f "$PATH/console"; then echo multi-user.target; else echo graphical.target; fi ;;
+    set-default)
+        test "$2" = multi-user.target || exit 1
+        echo "$*" >> "$PATH/changes"
+        : > "$PATH/console" ;;
+    list-unit-files)
+        echo 'ssh.service enabled enabled'
+        for unit in cups.socket bluetooth.service; do
+            if test -f "$PATH/$unit.mask"; then echo "$unit masked enabled"; else echo "$unit enabled enabled"; fi
+        done ;;
+    show)
+        if test "$2" = -p; then
+            if test -f "$PATH/custom"; then echo DropInPaths=/etc/systemd/system/cups.socket.d/custom.conf; fi
+            exit 0
+        fi
+        echo LoadState=loaded
+        if test -f "$PATH/$2.stop"; then echo ActiveState=inactive; else echo ActiveState=active; fi ;;
+    is-enabled)
+        if test -f "$PATH/$2.mask"; then echo masked; exit 1; else echo enabled; fi ;;
+    mask|stop)
+        echo "$*" >> "$PATH/changes"
+        : > "$PATH/$2.$1" ;;
+    *) exit 1 ;;
+esac
+""")
+        systemctl.chmod(0o700)
+        playbook = self.local_tasks("headless.yml", environment={"PATH": str(self.directory)})
+        changes = self.directory / "changes"
+        custom = self.directory / "custom"
+        custom.touch()
+        self.check_playbook("localhost,", playbook, reject=True)
+        custom.unlink()
+        self.assertIn("changed=2", self.check_playbook("localhost,", playbook, "--check"))
+        self.assertFalse(changes.exists())
+        self.check_playbook("localhost,", playbook)
+        expected = ["set-default multi-user.target", "mask cups.socket", "stop cups.socket",
+                    "mask bluetooth.service", "stop bluetooth.service"]
+        self.assertEqual(changes.read_text().splitlines(), expected)
+        self.assertIn("changed=0", self.check_playbook("localhost,", playbook))
+        self.assertEqual(changes.read_text().splitlines(), expected)
+
     def test_worker_calico_interfaces(self):
         # Use the role's configuration with a private destination and stub both system tools.
         role = ANSIBLE / "roles/pi_base"
@@ -779,8 +831,8 @@ import sys
 root = Path(__file__).parent
 scenario = (root / "scenario").read_text()
 calls = root / "enabled"
-enabled = {"dns", "hostpath-storage", "helm3", "metrics-server", "dashboard", "registry"}
-core = enabled | {"community", "metallb", "ingress"}
+enabled = {"dns", "hostpath-storage", "helm3", "metrics-server", "registry"}
+core = enabled | {"community", "metallb", "ingress", "dashboard"}
 if scenario == "fresh":
     enabled.clear()
 if calls.exists():
@@ -854,9 +906,65 @@ else:
         scenario.write_text("fresh")
         self.check_playbook("localhost,", playbook, "-e", '{"pi_registry_claim":""}')
         self.assertEqual(calls.read_text().splitlines(), [
-            "dns", "hostpath-storage", "helm3", "metrics-server", "dashboard", "registry",
+            "dns", "hostpath-storage", "helm3", "metrics-server", "registry",
             "community", "metallb:192.0.2.50-192.0.2.50", "traefik",
         ])
+
+    def test_disable_dashboard(self):
+        play = "disable-dashboard.yml"
+        self.check_playbook(EXAMPLE, play, reason="Preview with --check")
+        self.check_playbook(EXAMPLE, play, "-e", "pi_disable_dashboard=pi_b", reason="Preview with --check")
+        self.check_playbook(EXAMPLE, play, "--check", reason="Use the private inventory")
+
+        root = self.directory
+        for path in (play, "validate.yml", "roles/primary/tasks/status.yml"):
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ANSIBLE / path, root / path)
+        (root / "tasks").mkdir()
+        for name in ("identity", "cluster_identity"):
+            (root / f"tasks/{name}.yml").write_text("[]")
+        fake = root / "microk8s"
+        fake.write_text(f"#!{sys.executable}\n" + """
+from pathlib import Path
+import json, sys
+
+root = Path(__file__).parent
+disabled = root / "disabled"
+args = sys.argv[1:]
+if args == ["status", "--format", "yaml"]:
+    state = {"dashboard": not disabled.exists(), "metrics-server": True, "ingress": False}
+    print(json.dumps({"addons": [{"name": name, "repository": "core", "status": "enabled" if on else "disabled"}
+                                for name, on in state.items()]}))
+elif args == ["disable", "dashboard"]:
+    disabled.touch(exist_ok=False)
+else:
+    assert args[0] == "kubectl" and "kube-system" in args
+    if "rollout" in args:
+        assert "deployment/metrics-server" in args
+    elif "get" in args and "--ignore-not-found" in args:
+        if "clusterrolebinding/heapster" in args:
+            if (root / "legacy").exists():
+                print("service/heapster")
+        else:
+            assert "service/kubernetes-dashboard" in args and disabled.exists()
+    else:
+        raise SystemExit("Unexpected command")
+""")
+        fake.chmod(0o700)
+        settings = {"ansible_connection": "local", "ansible_python_interpreter": sys.executable,
+                    "microk8s": str(fake), "pi_disable_dashboard": "pi_a"}
+
+        def run(*options, reason=None):
+            return self.check_playbook(EXAMPLE, root / play, *options, "-e", json.dumps(settings), reason=reason)
+
+        (root / "legacy").touch()
+        run(reason="service/heapster")
+        (root / "legacy").unlink()
+        self.assertRegex(run("--check"), r"pi_a\s+:.*changed=1")
+        self.assertFalse((root / "disabled").exists())
+        self.assertRegex(run(), r"pi_a\s+:.*changed=1")
+        self.assertTrue((root / "disabled").exists())
+        self.assertRegex(run(), r"pi_a\s+:.*changed=0")
 
     def test_metallb_placement(self):
         # Exercise the actual placement play with a local node and a simulated Kubernetes API.

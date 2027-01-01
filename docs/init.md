@@ -35,8 +35,8 @@ sudo reboot
 After the Pi restarts, reconnect and enable the add-ons.
 
 ```shell
-microk8s enable dns dashboard storage
-microk8s enable registry prometheus dashboard
+microk8s enable dns storage
+microk8s enable registry prometheus
 microk8s enable traefik
 ```
 
@@ -82,18 +82,4 @@ Restart MicroK8s to pick up the configuration.
 ```shell
 microk8s stop
 microk8s start
-```
-
-## Dashboard
-
-Create a token for the default service account.
-
-```shell
-microk8s kubectl create token default
-```
-
-From the `services/` directory, apply the dashboard Service.
-
-```shell
-microk8s kubectl apply -f dashboard.yaml
 ```

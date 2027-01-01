@@ -1,0 +1,95 @@
+---
+- name: Validate the inventory before connecting
+  ansible.builtin.import_playbook: validate.yml
+
+- name: Disable the Kubernetes Dashboard add-on on the primary Pi
+  hosts: primary
+  gather_facts: false
+  become: false
+  vars:
+    microk8s: /snap/bin/microk8s
+    kubectl: ["{{ microk8s }}", kubectl, "--context={{ k8s_context }}", --request-timeout=15s]
+    pi_microk8s_bin: "{{ microk8s }}"
+    pi_core_addons: [dashboard, metrics-server]
+  pre_tasks:
+    - name: Require a preview or an explicit primary alias
+      ansible.builtin.assert:
+        that: pi_disable_dashboard == inventory_hostname if pi_disable_dashboard is defined else ansible_check_mode
+        fail_msg: Preview with --check and set pi_disable_dashboard to the primary alias to apply.
+        quiet: true
+
+    - name: Confirm the host identity
+      ansible.builtin.import_tasks: tasks/identity.yml
+
+    - name: Verify the context, namespace, Ready condition and node IP
+      ansible.builtin.import_tasks: tasks/cluster_identity.yml
+
+  tasks:
+    - name: Verify the Dashboard and metrics-server add-on states
+      ansible.builtin.import_tasks: roles/primary/tasks/status.yml
+
+    - name: Require metrics-server before retiring Dashboard
+      ansible.builtin.assert:
+        that: "'metrics-server' in pi_enabled_addons"
+        quiet: true
+
+    - name: Remember which add-ons should remain enabled
+      ansible.builtin.set_fact:
+        expected_addons: "{{ pi_enabled_addons | difference(['dashboard']) | sort }}"
+
+    # The MicroK8s 1.36 disable hook also deletes legacy monitoring resources by name.
+    - name: Stop if Dashboard removal would affect legacy monitoring
+      ansible.builtin.command:
+        argv: >-
+          {{ kubectl + ['-n', 'kube-system', 'get', 'service/monitoring-grafana',
+                        'service/monitoring-influxdb', 'service/heapster', 'deployment/monitoring-influxdb-grafana-v4',
+                        'deployment/heapster-v1.5.2', 'clusterrolebinding/heapster', 'configmap/heapster-config',
+                        'configmap/eventer-config', 'serviceaccount/heapster', '--ignore-not-found', '-o', 'name'] }}
+      register: legacy_monitoring
+      changed_when: false
+      check_mode: false
+      failed_when: legacy_monitoring.rc != 0 or legacy_monitoring.stdout != ''
+      when: "'dashboard' in pi_enabled_addons"
+
+    - name: Preview the Dashboard removal
+      ansible.builtin.debug:
+        msg: Would disable Kubernetes Dashboard and remove its Service and metrics scraper.
+      changed_when: true
+      when: ansible_check_mode and 'dashboard' in pi_enabled_addons
+
+    - name: Disable only the core Dashboard add-on
+      ansible.builtin.command:
+        argv: ["{{ microk8s }}", disable, dashboard]
+      register: dashboard_removal
+      no_log: true
+      when: not ansible_check_mode and 'dashboard' in pi_enabled_addons
+
+    - name: Refresh add-on status after disabling Dashboard
+      ansible.builtin.include_tasks: roles/primary/tasks/status.yml
+      when: dashboard_removal is changed
+
+    - name: Require Dashboard to be disabled and all other active add-ons preserved
+      ansible.builtin.assert:
+        that:
+          - "'dashboard' in pi_disabled_addons"
+          - pi_enabled_addons | sort == expected_addons
+        quiet: true
+      when: not ansible_check_mode
+
+    - name: Check for leftover Dashboard workloads and Services
+      ansible.builtin.command:
+        argv: >-
+          {{ kubectl + ['-n', 'kube-system', 'get', 'deployment/kubernetes-dashboard',
+                        'deployment/dashboard-metrics-scraper', 'service/kubernetes-dashboard',
+                        'service/dashboard-metrics-scraper', '--ignore-not-found', '-o', 'name'] }}
+      register: dashboard_resources
+      changed_when: false
+      check_mode: false
+      failed_when: dashboard_resources.rc != 0 or dashboard_resources.stdout != ''
+      when: "'dashboard' in pi_disabled_addons"
+
+    - name: Verify metrics-server remains available
+      ansible.builtin.command:
+        argv: "{{ kubectl + ['-n', 'kube-system', 'rollout', 'status', 'deployment/metrics-server', '--timeout=60s'] }}"
+      changed_when: false
+      check_mode: false

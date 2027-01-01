@@ -6,7 +6,6 @@
     - {addon: dns, namespace: kube-system, workload: deployment/coredns}
     - {addon: hostpath-storage, namespace: kube-system, workload: deployment/hostpath-provisioner}
     - {addon: metrics-server, namespace: kube-system, workload: deployment/metrics-server}
-    - {addon: dashboard, namespace: kube-system, workload: deployment/kubernetes-dashboard}
     - {addon: registry, namespace: container-registry, workload: deployment/registry}
     - {addon: metallb, namespace: metallb-system, workload: deployment/controller}
     - {addon: metallb, namespace: metallb-system, workload: daemonset/speaker}

@@ -1,7 +1,7 @@
 ---
 - name: Select the primary's add-ons in dependency order
   ansible.builtin.set_fact:
-    pi_core_addons: [dns, hostpath-storage, helm3, metrics-server, dashboard, registry, community, metallb]
+    pi_core_addons: [dns, hostpath-storage, helm3, metrics-server, registry, community, metallb]
 
 - name: Read the current add-on catalog
   ansible.builtin.import_tasks: status.yml

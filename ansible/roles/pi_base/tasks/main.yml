@@ -18,6 +18,10 @@
   ansible.builtin.import_tasks: clock.yml
   when: pi_install_packages is undefined
 
+- name: Configure console boot and stop unused desktop services
+  ansible.builtin.import_tasks: headless.yml
+  when: pi_install_packages is undefined
+
 - name: Configure memory cgroups
   ansible.builtin.import_tasks: update_cmdline.yml
   when: pi_install_packages is undefined

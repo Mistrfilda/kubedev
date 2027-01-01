@@ -29,7 +29,7 @@ ansible-playbook -i "$inventory" ansible/validate.yml
 # Inspect the running primary, MicroK8s and persistent volumes over SSH
 ansible-playbook -i "$inventory" ansible/audit.yml --check
 
-# Preview host packages, time zone, NTP and memory cgroups over SSH
+# Preview host packages, console boot, optional services, time zone, NTP and memory cgroups
 ansible-playbook -i "$inventory" ansible/bootstrap.yml --check
 
 # After base setup, preview MicroK8s, user access and registry settings
@@ -61,6 +61,34 @@ Reserve a dedicated `pi_metallb_ip` outside DHCP and all node addresses.
 `placement.yml` restricts the default MetalLB announcement to the labeled
 primary. Repeat its preview and expect `changed=0`. See the [ingress guide](../docs/ingress.md)
 for LAN checks and the optional Wi-Fi workaround.
+
+## Run the Pis as headless servers
+
+The [base role](roles/pi_base/tasks/headless.yml) sets the next boot to
+`multi-user.target` without restarting the Pi or switching the running target.
+It stops and masks installed WayVNC, CUPS, ModemManager, Bluetooth, colord and
+triggerhappy units, including their listed sockets and paths. Masking prevents
+automatic reactivation, including via D-Bus. Missing units are skipped. The role
+leaves the packages installed and stops for review on custom systemd overrides.
+Use SSH because an active WayVNC session will disconnect.
+
+These settings run during primary and worker provisioning and full base setup.
+The packages-only mode skips them. To use [just this stage](headless.yml) on
+existing Pis, preview all hosts, then select one inventory alias at a time.
+Keep the localhost inventory validation in the run.
+
+```bash
+ansible-playbook -i "$inventory" ansible/headless.yml --check
+ansible-playbook -i "$inventory" ansible/headless.yml -e pi_headless=pi_a
+ansible-playbook -i "$inventory" ansible/headless.yml -e pi_headless=pi_b
+ansible-playbook -i "$inventory" ansible/headless.yml --check
+```
+
+Expect `changed=0` on the repeat preview. To restore a service, remove the
+relevant units from the role first, then use `systemctl unmask` and start the
+previously active units on the Pi. To restore desktop boot, first verify the
+display manager and desktop session, then use `systemctl set-default graphical.target`
+and adjust the role before running it again.
 
 ## Manage Uptime Kuma
 

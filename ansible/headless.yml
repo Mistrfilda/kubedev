@@ -1,0 +1,27 @@
+---
+- name: Validate the inventory before connecting
+  ansible.builtin.import_playbook: validate.yml
+
+- name: Configure only the console boot target and optional desktop services
+  hosts: pi_cluster
+  gather_facts: false
+  any_errors_fatal: true
+  pre_tasks:
+    - name: Require a preview or an exact inventory alias
+      ansible.builtin.assert:
+        that: pi_headless in groups.pi_cluster if pi_headless is defined else ansible_check_mode
+        fail_msg: Preview with --check and set pi_headless to one Pi alias to apply.
+        quiet: true
+
+    - name: Skip other Pis when a target is selected
+      ansible.builtin.meta: end_host
+      when: pi_headless is defined and pi_headless != inventory_hostname
+
+    - name: Confirm the host identity
+      ansible.builtin.import_tasks: tasks/identity.yml
+
+  tasks:
+    - name: Apply the same server settings as primary and worker provisioning
+      ansible.builtin.include_role:
+        name: pi_base
+        tasks_from: headless

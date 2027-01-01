@@ -79,8 +79,9 @@ requests an invitation.
 ansible-playbook -i "$inventory" ansible/worker.yml -e "pi_worker=$worker" -e "pi_join_worker=$worker"
 ```
 
-The apply installs base packages and the NFS client, checks the clock and
-configures memory cgroups. **If it stops for boot changes**, reboot only the
+The apply installs base packages and the NFS client, checks the clock, sets
+[console boot and headless services](../ansible/README.md#run-the-pis-as-headless-servers)
+and configures memory cgroups. **If it stops for boot changes**, reboot only the
 worker manually. Wait for SSH and repeat the same preview and apply. The
 play installs MicroK8s on the primary's release channel and configures the
 registry client. It leaves cluster administration, add-ons, the deployment
