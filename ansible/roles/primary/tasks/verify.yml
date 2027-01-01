@@ -1,5 +1,5 @@
 ---
-- name: Wait for the enabled add-on workloads
+- name: Wait for enabled add-ons and the existing Traefik Helm release
   ansible.builtin.command:
     argv: "{{ kubectl + ['-n', item.namespace, 'rollout', 'status', item.workload, '--timeout=60s'] }}"
   loop:
@@ -12,7 +12,7 @@
     - {addon: traefik, namespace: traefik, workload: deployment/traefik}
   loop_control:
     label: "{{ item.workload }}"
-  when: item.addon in pi_enabled_addons
+  when: pi_traefik_present if item.addon == 'traefik' else item.addon in pi_enabled_addons
   register: pi_rollout
   until: pi_rollout.rc == 0
   retries: "{{ 0 if ansible_check_mode else 3 }}"
@@ -20,7 +20,7 @@
   changed_when: false
   check_mode: false
 
-- name: Check the storage class, registry binding, registry port and ingress controller
+- name: Check the storage class, registry binding and registry port
   ansible.builtin.command:
     argv: "{{ kubectl + ['get'] + item.resource + ['-o', 'jsonpath=' ~ item.fields] }}"
   loop:
@@ -36,10 +36,6 @@
       resource: [service, registry, -n, container-registry]
       fields: '{.spec.ports[*].nodePort}'
       expected: '32000'
-    - addon: traefik
-      resource: [ingressclass, traefik]
-      fields: '{.spec.controller}'
-      expected: traefik.io/ingress-controller
   loop_control:
     label: "{{ item.resource[0] }}/{{ item.resource[1] }}"
   when: item.addon in pi_enabled_addons
@@ -50,4 +46,4 @@
 
 - name: Verify the dedicated Traefik address
   ansible.builtin.import_tasks: "{{ playbook_dir }}/tasks/traefik.yml"
-  when: "'metallb' in pi_enabled_addons and 'traefik' in pi_enabled_addons"
+  when: pi_traefik_present

@@ -44,6 +44,9 @@ for its own rules. On Kubernetes 1.36, [nftables mode](https://kubernetes.io/doc
 does not expose NodePorts on loopback. Check the registry at
 `http://<primary-lan-ip>:32000/v2/` from the primary and each new worker.
 
+The [manual Helm procedure](../helm/traefik/README.md) manages the `traefik`
+release in the `traefik` namespace after Ansible prepares Helm 3 and MetalLB.
+Use [Helm and Kubernetes](traefik.md#trace-a-request) to check the installed version.
 MetalLB assigns its pool's single dedicated address to Traefik. Only the
 primary announces it. The standalone DNS record for Tracker points to this
 address. The temporary node alias has been removed. SSH, the registry and

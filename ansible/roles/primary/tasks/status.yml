@@ -19,21 +19,19 @@
     catalog: "{{ (pi_status.stdout | from_yaml).addons }}"
   ansible.builtin.set_fact:
     pi_core_catalog: "{{ catalog | selectattr('repository', 'equalto', 'core') | map(attribute='name') | list }}"
-    pi_traefik_catalog: "{{ catalog | selectattr('name', 'equalto', 'traefik') | map(attribute='repository') | list }}"
     pi_enabled_addons: "{{ catalog | selectattr('status', 'equalto', 'enabled') | map(attribute='name') | list }}"
     pi_disabled_addons: "{{ catalog | selectattr('status', 'equalto', 'disabled') | map(attribute='name') | list }}"
   no_log: true
 
-- name: Require known core add-ons and a single ingress controller
+- name: Require known core add-ons and keep core ingress disabled
   vars:
-    required: "{{ pi_core_addons + ['ingress'] + (['traefik'] if 'community' in pi_enabled_addons else []) }}"
+    required: "{{ pi_core_addons + ['ingress'] }}"
     known: "{{ pi_enabled_addons + pi_disabled_addons }}"
   ansible.builtin.assert:
     that:
-      - (pi_core_addons + ['ingress']) | difference(pi_core_catalog) | length == 0
+      - required | difference(pi_core_catalog) | length == 0
       - required | difference(known) | length == 0
       - known | select('in', required) | list | length == required | length
       - "'ingress' in pi_disabled_addons"
-      - "pi_traefik_catalog == (['community'] if 'community' in pi_enabled_addons else [])"
     quiet: true
-    fail_msg: Check the add-on catalog and ingress controller. This setup uses community Traefik with core ingress disabled.
+    fail_msg: Check the add-on catalog and ingress controller. This setup manages Traefik directly through Helm.

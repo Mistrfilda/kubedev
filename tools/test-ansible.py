@@ -837,8 +837,12 @@ if scenario == "fresh":
     enabled.clear()
 if calls.exists():
     enabled.update(line.split(":")[0] for line in calls.read_text().splitlines())
-if scenario == "conflict" or (scenario == "late-conflict" and "community" in enabled):
+if scenario == "conflict" or (scenario == "late-conflict" and "metallb" in enabled):
     enabled.add("ingress")
+if scenario == "community":
+    enabled.update(["community", "traefik"])
+if scenario == "helm":
+    core.remove("community")
 if scenario == "incomplete":
     core.remove("registry")
 
@@ -859,6 +863,33 @@ elif len(args) == 2 and args[0] == "enable":
     name = args[1].split(":")[0]
     if name not in catalog or name in enabled:
         raise SystemExit("Unknown or already enabled add-on")
+elif args[0] == "kubectl":
+    if "rollout" in args:
+        if "deployment/traefik" in args:
+            (root / "rollout").touch()
+    else:
+        resource = args[args.index("get") + 1]
+        ip = "192.0.2.50"
+        pool = {"metadata": {"namespace": "metallb-system", "name": "default-addresspool"},
+                "spec": {"addresses": [ip + "-" + ip]}}
+        responses = {
+            "nodes": "192.0.2.1",
+            "pvc": "persistentvolumeclaim/registry-claim" if "name" in args else "Bound/microk8s-hostpath",
+            "crd": "customresourcedefinition/ipaddresspools.metallb.io",
+            "ipaddresspools.metallb.io": json.dumps({"items": [pool]}) if "json" in args else ip + "-" + ip,
+            "service": "32000",
+            "storageclass": "microk8s.io/hostpath",
+            "ingressclasses": "traefik=traefik.io/ingress-controller" if scenario == "helm" else "",
+            "deployments,daemonsets": "traefik/traefik=traefik/traefik" if scenario == "helm" else "",
+            "services": "traefik/traefik" if scenario == "helm" else "",
+        }
+        if resource == "service/traefik":
+            assert scenario == "helm" and "traefik" in args
+            (root / "checked-address").touch()
+            print(json.dumps({"metadata": {}, "spec": {"type": "LoadBalancer"},
+                              "status": {"loadBalancer": {"ingress": [{"ip": ip}]}}}))
+        else:
+            print(responses[resource])
 else:
     raise SystemExit("Unexpected MicroK8s command")
 """)
@@ -868,7 +899,8 @@ else:
                                     pi_microk8s_bin=str(fake), pi_metallb_ip="192.0.2.50",
                                     pi_node_ips=["192.0.2.1"], pi_pool_ranges=[],
                                     pi_registry_claim="persistentvolumeclaim/registry-claim",
-                                    pi_traefik_class="", pi_other_balancers=[])
+                                    pi_ingress_classes=[], pi_traefik_present=False,
+                                    pi_traefik_controllers=[], pi_other_balancers=[])
         for problem in ("incomplete", "conflict"):
             with self.subTest(scenario=problem):
                 scenario.write_text(problem)
@@ -885,29 +917,48 @@ else:
 
         scenario.write_text("late-conflict")
         self.check_playbook("localhost,", playbook, reject=True)
-        self.assertEqual(calls.read_text().splitlines(), ["community"])
+        self.assertEqual(calls.read_text().splitlines(), ["metallb:192.0.2.50-192.0.2.50"])
 
-        scenario.write_text("normal")
-        self.check_playbook("localhost,", playbook)
+        scenario.write_text("helm")
         enabled = calls.read_text().splitlines()
-        self.assertCountEqual(enabled, ["community", "metallb:192.0.2.50-192.0.2.50", "traefik"])
-        self.assertLess(enabled.index("community"), enabled.index("traefik"))
-        existing = {"pi_traefik_class": "ingressclass/traefik"}
+        existing = {"pi_traefik_present": True, "pi_ingress_classes": ["traefik=traefik.io/ingress-controller"],
+                    "pi_traefik_controllers": ["traefik/traefik=traefik/traefik"]}
         self.check_playbook("localhost,", playbook, "-e", json.dumps(existing), reject=True)
         existing["pi_pool_ranges"] = ["192.0.2.50-192.0.2.50"]
-        collision = dict(existing, pi_node_ips=["192.0.2.1", "192.0.2.50"])
-        self.check_playbook("localhost,", playbook, "-e", json.dumps(collision), reject=True)
+        for conflict in (
+            {"pi_node_ips": ["192.0.2.1", "192.0.2.50"]},
+            {"pi_traefik_present": False},
+            {"pi_ingress_classes": []},
+            {"pi_ingress_classes": existing["pi_ingress_classes"] + ["public=traefik.io/ingress-controller"]},
+            {"pi_traefik_controllers": ["traefik/traefik=other/other"]},
+            {"pi_traefik_controllers": existing["pi_traefik_controllers"] + ["ingress/extra=ingress/extra"]},
+        ):
+            self.check_playbook("localhost,", playbook, "-e", json.dumps(existing | conflict), reject=True)
+        for catalog in ("helm", "community"):
+            scenario.write_text(catalog)
+            repeat = self.check_playbook("localhost,", playbook, "-e", json.dumps(existing))
+            self.assertIn("changed=0", repeat)
         self.assertEqual(enabled, calls.read_text().splitlines())
-        repeat = self.check_playbook("localhost,", playbook, "-e", json.dumps(existing))
-        self.assertIn("changed=0", repeat)
-        self.assertEqual(enabled, calls.read_text().splitlines())
+
+        # A fresh primary can wait for Helm. A release must be checked even without the community catalog.
+        playbook = playbook.rename(self.directory / "addons.yml")
+        (self.directory / "tasks").mkdir()
+        shutil.copyfile(ANSIBLE / "tasks/traefik.yml", self.directory / "tasks/traefik.yml")
+        role = ANSIBLE / "roles/primary/tasks"
+        verify = self.local_tasks(role / "inspect.yml", role / "addons.yml", role / "verify.yml",
+                                  kubectl=[str(fake), "kubectl"], pi_microk8s_bin=str(fake), pi_metallb_ip="192.0.2.50")
+        for state in ("normal", "helm"):
+            scenario.write_text(state)
+            self.assertIn("changed=0", self.check_playbook("localhost,", verify, "--check"))
+            for check in ("rollout", "checked-address"):
+                self.assertEqual((self.directory / check).exists(), state == "helm")
 
         calls.rename(self.directory / "previous-run")
         scenario.write_text("fresh")
         self.check_playbook("localhost,", playbook, "-e", '{"pi_registry_claim":""}')
         self.assertEqual(calls.read_text().splitlines(), [
             "dns", "hostpath-storage", "helm3", "metrics-server", "registry",
-            "community", "metallb:192.0.2.50-192.0.2.50", "traefik",
+            "metallb:192.0.2.50-192.0.2.50",
         ])
 
     def test_disable_dashboard(self):

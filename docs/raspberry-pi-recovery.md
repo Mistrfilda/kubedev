@@ -43,7 +43,9 @@ and scripts in this repository cover only part of the process.
    at the paths expected by the deploy scripts and local settings. Leave schedules off.
 4. **Bring up MicroK8s.** Follow the [MicroK8s setup](ansible.md#prepare-microk8s) and
    [primary add-on checks](ansible.md#prepare-primary-add-ons). Use the [cluster overview](cluster.md) to check the version,
-   user permissions, node status and required add-ons. Once the registry is ready,
+   user permissions, node status and required add-ons. Once Helm 3 and MetalLB
+   are ready, [restore Traefik manually](../helm/traefik/README.md) and verify
+   the [dedicated Service address](traefik.md#trace-a-request). Check the registry, then
    apply [primary placement](ansible.md#workload-placement) separately to label
    the Pi, pin the registry and restrict MetalLB announcements to the primary.
    Repeat the preview and expect `changed=0`. Verify storage and registry access

@@ -37,8 +37,11 @@ After the Pi restarts, reconnect and enable the add-ons.
 ```shell
 microk8s enable dns storage
 microk8s enable registry prometheus
-microk8s enable traefik
 ```
+
+For the current cluster, use the [primary add-on setup](ansible.md#prepare-primary-add-ons)
+and [manual Traefik Helm procedure](../helm/traefik/README.md). Keep both the
+legacy community Traefik installer and the core ingress installer out of this workflow.
 
 ## Configure the local registry
 

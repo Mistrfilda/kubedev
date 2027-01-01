@@ -19,9 +19,9 @@ or Kubernetes manifests.
 ## Setup and maintenance
 
 - [Original MicroK8s installation](docs/init.md)
+- [Prepare MetalLB](docs/ingress.md), [install Traefik with Helm](helm/traefik/README.md) and [check routing](docs/traefik.md)
 - [Set primary labels and verify workload placement](docs/ansible.md#workload-placement) before deploying applications
 - [Prepare and test a MicroK8s worker](docs/worker.md)
-- [Traefik and MetalLB setup](docs/ingress.md) and [routing checks](docs/traefik.md)
 - [Set up NFS on the primary Pi](docs/nfs.md) and [check Tracker volumes and permissions](docs/pvc-migration.md)
 - [MicroK8s updates](docs/k8s-update.md)
 - [MicroK8s certificate renewal](docs/refresh-certs.md)

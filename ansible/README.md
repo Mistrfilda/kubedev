@@ -20,6 +20,10 @@ ansible-playbook -i "$inventory" ansible/site.yml -e pi_prepare_primary=pi_a
 If prompted, reboot manually and rerun the same command. Repeat the preview
 after setup. Existing cron jobs stay active. New schedules require separate opt-ins.
 
+After the primary has Helm 3 and MetalLB, [install or verify Traefik](../helm/traefik/README.md)
+manually on the primary. Confirm its dedicated address before running `placement.yml`.
+Ansible leaves Traefik installation and upgrades to the operator.
+
 ## Check one stage
 
 ```bash
@@ -38,7 +42,7 @@ ansible-playbook -i "$inventory" ansible/microk8s.yml --check
 # On a Ready primary, list missing add-ons and verify the active ones
 ansible-playbook -i "$inventory" ansible/primary.yml --check
 
-# After registry setup, preview placement and MetalLB announcements
+# Once the registry and the manual Traefik release are ready, preview placement
 ansible-playbook -i "$inventory" ansible/placement.yml --check
 
 # Preview the checkout and private downloader and check the three host cron jobs

@@ -5,9 +5,15 @@
   loop:
     - [nodes, -o, 'jsonpath={.items[*].status.addresses[?(@.type=="InternalIP")].address}']
     - [pvc, registry-claim, -n, container-registry, --ignore-not-found, -o, name]
-    - [ingressclass, traefik, --ignore-not-found, -o, name]
+    - [ingressclasses, -o, 'jsonpath={range .items[*]}{.metadata.name}={.spec.controller}{" "}{end}']
     - [crd, ipaddresspools.metallb.io, --ignore-not-found, -o, name]
     - [services, -A, -o, 'jsonpath={range .items[?(@.spec.type=="LoadBalancer")]}{.metadata.namespace}/{.metadata.name}{" "}{end}']
+    - - deployments,daemonsets
+      - -A
+      - -l
+      - app.kubernetes.io/name=traefik
+      - -o
+      - 'jsonpath={range .items[*]}{.metadata.namespace}/{.metadata.name}={.metadata.annotations.meta\.helm\.sh/release-namespace}/{.metadata.annotations.meta\.helm\.sh/release-name}{" "}{end}'
   register: pi_resources
   changed_when: false
   check_mode: false
@@ -26,9 +32,11 @@
   ansible.builtin.set_fact:
     pi_node_ips: "{{ pi_resources.results[0].stdout.split() }}"
     pi_registry_claim: "{{ pi_resources.results[1].stdout }}"
-    pi_traefik_class: "{{ pi_resources.results[2].stdout }}"
+    pi_ingress_classes: "{{ pi_resources.results[2].stdout.split() }}"
     pi_pool_ranges: "{{ (pi_pools.stdout | default('')).split() }}"
     pi_other_balancers: "{{ pi_resources.results[4].stdout.split() | difference(['traefik/traefik']) }}"
+    pi_traefik_present: "{{ 'traefik/traefik' in pi_resources.results[4].stdout.split() }}"
+    pi_traefik_controllers: "{{ pi_resources.results[5].stdout.split() }}"
   no_log: true
 
 - name: Require live node addresses before checking the pool

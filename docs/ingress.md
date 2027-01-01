@@ -12,14 +12,17 @@ Keep SSH, the registry and NodePort clients such as
    node and the gateway. Check static assignments and offline devices too.
    Set `pi_metallb_ip` in the [private inventory](ansible.md#inventory-and-ownership).
 2. Follow the [primary setup](ansible.md#prepare-the-primary) on a fresh Pi.
-   Both `site.yml` and `primary.yml` require one matching MetalLB pool, a
-   dedicated Traefik address and no Service alias or transition label.
-3. Once the registry is ready, run [placement](ansible.md#workload-placement)
+   Ansible prepares Helm 3 and MetalLB. Verify the single MetalLB pool matches
+   the reserved address. Leave the MicroK8s core ingress add-on disabled.
+3. On the primary, [install or verify Traefik manually](../helm/traefik/README.md).
+   Check the [controller and Service](traefik.md#trace-a-request) for the dedicated
+   address, with no `spec.externalIPs` alias or transition label.
+4. Once the registry is ready, run [placement](ansible.md#workload-placement)
    separately. After labeling the primary, it restricts the single default
    MicroK8s `L2Advertisement` to `kubedev.io/primary=true`. It stops on
    custom settings, extra advertisements or additional pools.
-4. On the Mac, repeat these previews from the repository root. Expect
-   `changed=0` for both. Recheck after changes to the MicroK8s add-ons.
+5. On the Mac, repeat these previews from the repository root. Expect
+   `changed=0` for both. Recheck after changes to the add-ons or Helm release.
 
 ```bash
 inventory="$HOME/.config/kubedev/inventory.yml"

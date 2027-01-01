@@ -1,0 +1,49 @@
+# Official traefik/traefik chart. Pin the chart version at install and upgrade.
+deployment:
+  kind: Deployment
+  replicas: 1
+  minReadySeconds: 5
+
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 0
+    maxSurge: 1
+
+ingressClass:
+  enabled: true
+  isDefaultClass: true
+  name: traefik
+
+# Tracker uses networking.k8s.io/v1 Ingress only. Install with --skip-crds.
+providers:
+  kubernetesIngress:
+    enabled: true
+    ingressClass: traefik
+    allowEmptyServices: false
+    publishedService:
+      enabled: false
+  kubernetesCRD:
+    enabled: false
+  kubernetesGateway:
+    enabled: false
+
+api:
+  dashboard: false
+  insecure: false
+
+service:
+  spec:
+    type: LoadBalancer
+    externalTrafficPolicy: Cluster
+    # Pass service.spec.loadBalancerIP separately from the private inventory.
+
+ports:
+  web:
+    exposedPort: 80
+  websecure:
+    exposedPort: 443
+
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false

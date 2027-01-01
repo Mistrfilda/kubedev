@@ -127,8 +127,9 @@ storage access and local workload placement checks pass.
 
 ## Workload placement
 
-After `site.yml` has prepared the primary and the built-in registry is ready,
-run the separate [placement play](../ansible/placement.yml) **before** deploying
+After `site.yml` has prepared the primary, verify the registry and
+[install or verify Traefik with Helm](../helm/traefik/README.md). Run the
+separate [placement play](../ansible/placement.yml) **before** deploying
 applications or admitting a worker. Preview from the Mac, check the selected
 inventory and apply to the primary alias only.
 
@@ -277,7 +278,7 @@ remaining stages before proceeding.
 
 1. [Base setup](#apply-base-settings) installs packages and configures console boot, optional services, time and memory cgroups.
 2. [MicroK8s setup](#prepare-microk8s) installs a missing snap, grants the SSH user cluster administration and configures registry access.
-3. [Primary add-ons](#prepare-primary-add-ons) enable missing components, including the registry and ingress. Check the reserved MetalLB address first.
+3. [Primary add-ons](#prepare-primary-add-ons) enable missing components, including the registry, Helm 3 and MetalLB. Check the reserved address first.
 4. [Host maintenance](#prepare-host-maintenance) prepares the checkout and private downloader. Existing cron jobs remain active and will use the installed files.
 5. The [audit](#check-individual-stages) checks the host and running cluster. Keep its output private.
 
@@ -291,7 +292,8 @@ ansible-playbook -i "$inventory" ansible/site.yml -e pi_prepare_primary=pi_a
 
 If boot parameters change, the playbook stops before installing MicroK8s. Reboot
 manually, wait for SSH and rerun the same command. After completion, repeat the
-preview and look for a completed audit and `changed=0`. Run
+preview and look for a completed audit and `changed=0`. On the primary, follow
+the [manual Traefik Helm procedure](../helm/traefik/README.md). Then run
 [placement](#workload-placement) separately to restrict MetalLB announcements
 and pin the registry before restoring applications. The playbook never reboots
 the Pi, deploys applications or enables new cron jobs. Keep job activation and
@@ -463,17 +465,17 @@ It can run before the repository has been cloned onto a replacement Pi.
 ansible-playbook -i "$inventory" ansible/primary.yml --check
 ```
 
-Review `missing_addons` and the ingress message. The [role](../ansible/roles/primary/tasks/addons.yml)
-plans DNS, hostpath storage, Helm 3, metrics-server, the [built-in registry](https://canonical.com/microk8s/docs/registry-built-in),
-the community repository, MetalLB and [community Traefik](https://canonical.com/microk8s/docs/addon-traefik).
-The separate [core ingress add-on](https://canonical.com/microk8s/docs/addon-ingress) also uses Traefik
-on this release. The play stops if core ingress is active.
+Review `missing_addons` and the Traefik message. The [role](../ansible/roles/primary/tasks/addons.yml)
+plans DNS, hostpath storage, Helm 3, metrics-server, the [built-in registry](https://canonical.com/microk8s/docs/registry-built-in)
+and MetalLB. It leaves the community repository and Traefik installation alone.
+Keep the [core ingress add-on](https://canonical.com/microk8s/docs/addon-ingress)
+disabled to avoid a second controller. The play stops if core ingress is active.
 
 For both new and existing clusters, `primary.yml` and `site.yml` require
 a dedicated private IPv4 address outside DHCP and separate from every node.
 Check reservations and static assignments on the router. Ansible cannot detect
 all LAN devices. The single [MetalLB pool](https://canonical.com/microk8s/docs/addon-metallb)
-must match `pi_metallb_ip`. The Traefik Service must use that address without
+must match `pi_metallb_ip`. Once installed, the Traefik Service must use that address without
 `spec.externalIPs` or the transition label.
 
 For [intermittent ARP failures on Wi-Fi](ingress.md#optional-wi-fi-workaround),
@@ -482,8 +484,8 @@ inventory. Both `primary.yml` and `site.yml` then restore promiscuous mode and
 the NetworkManager dispatcher. Use `ingress-wifi.yml` for the standalone change.
 
 **Apply after reviewing the preview.** Replace `pi_a` with the selected primary alias.
-This can download community add-ons, allocate a registry volume, expose the HTTP registry
-on port 32000 and advertise the ingress address on the LAN.
+This can allocate a registry volume, expose the HTTP registry on port 32000
+and configure the MetalLB address pool.
 
 ```bash
 ansible-playbook -i "$inventory" ansible/primary.yml -e pi_enable_addons=pi_a
@@ -493,8 +495,12 @@ The play enables missing add-ons individually and refreshes the catalog after ea
 It never disables add-ons, replaces a PVC, edits an existing pool or deploys Tracker.
 If a step fails, inspect the partial state and preview again. Resolve any conflict before retrying.
 The [verification tasks](../ansible/roles/primary/tasks/verify.yml) check workload readiness,
-the storage provisioner, the registry claim and port, the ingress class and Traefik's address.
-Repeat the preview and expect `missing_addons: []` and `changed=0`. Run
+the storage provisioner, the registry claim and port. For an existing Traefik release,
+the role also checks Helm ownership, the IngressClass, Deployment and Service address.
+Repeat the preview and expect `missing_addons: []` and `changed=0`.
+
+On a clean primary, [install Traefik with Helm](../helm/traefik/README.md) in the
+`traefik` namespace. Confirm the [Service address and class](traefik.md#trace-a-request), then run
 [placement](#workload-placement) and verify image pulls before
 [restoring applications](raspberry-pi-recovery.md#recovery-steps). Check
 [DNS and HTTP from the LAN](ingress.md#verify-from-the-lan) once Tracker is ready.
@@ -633,8 +639,9 @@ cause an automatic drain, reset or deletion.
   data, checkout changes and active schedules.
 - On a **replacement host**, follow the [recovery checklist](raspberry-pi-recovery.md).
   Prepare the primary before admitting workers. Restore the required add-ons and
-  configuration for DNS, hostpath storage, local registry, metrics-server, Helm,
-  community add-ons, Traefik and MetalLB. Verify each dependency before restoring
+  configuration for DNS, hostpath storage, local registry, metrics-server, Helm 3
+  and MetalLB. Install [Traefik manually](../helm/traefik/README.md) before
+  [placement](#workload-placement). Verify each dependency before restoring
   images and data. Keep application writers and scheduled jobs stopped until the
   data checks pass. Re-establish worker membership explicitly if cluster identity changes.
 - Maintain one checkout for deployments and one copy of each [host cron task](cluster.md#scheduled-tasks-on-the-pi).
