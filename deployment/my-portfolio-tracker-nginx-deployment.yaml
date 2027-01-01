@@ -16,7 +16,7 @@ spec:
                 kubedev.io/tracker-nfs: "true"
             containers:
                 - name: nginx-container
-                  image: 192.168.1.245:32000/my-portfolio-tracker-nginx:1.421
+                  image: 192.168.1.245:32000/my-portfolio-tracker-nginx:1.422
                   ports:
                       - containerPort: 80
                   volumeMounts:
