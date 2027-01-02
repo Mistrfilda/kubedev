@@ -1,0 +1,41 @@
+{{- /* Each Ingress stays in the namespace of its existing HTTP Service. */}}
+{{- $targets := dict
+  "dashboard" (list .Release.Namespace "home-dashboard" 80)
+  "portfolio" (list "default" "nginx-service" 80)
+  "kuma" (list "uptime-kuma" "uptime-kuma-tcp" 3001)
+  "morris" (list "default" "morris-app-log-viewer" 3000)
+  "rabbitmq" (list "rabbitmq-app" "rabbitmq" 15672)
+}}
+{{- range $name := prepend .Values.https "dashboard" | uniq }}
+{{- $target := required (printf "Unknown HTTPS service: %s" $name) (get $targets $name) }}
+{{- $host := printf "%s.%s" $name $.Values.domain }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: home-{{ $name }}-https
+  namespace: {{ index $target 0 }}
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  {{- if eq $name "dashboard" }}
+  # Traefik loads the wildcard once and selects it via SNI for every matching host.
+  tls:
+    - hosts:
+        - {{ $host }}
+      secretName: home-wildcard-tls
+  {{- end }}
+  rules:
+    - host: {{ $host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ index $target 1 }}
+                port:
+                  number: {{ index $target 2 }}
+{{- end }}

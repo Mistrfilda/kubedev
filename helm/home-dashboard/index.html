@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="cs">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="referrer" content="no-referrer">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+	<title>Domácí síť</title>
+	<style>
+		:root {
+			color-scheme: light;
+			--page: #f5f6f2;
+			--ink: #162f2b;
+			--soft: #596c68;
+			--surface: white;
+			--edge: #dce4df;
+			--accent: #217765;
+		}
+		:root[data-theme="dark"] {
+			color-scheme: dark;
+			--page: #101b20;
+			--ink: #edf5f2;
+			--soft: #a0b6b9;
+			--surface: #19292f;
+			--edge: #2b3d42;
+			--accent: #76c9ae;
+		}
+		* { box-sizing: border-box }
+		body {
+			margin: 0 auto;
+			width: min(940px, 90%);
+			padding-bottom: 36px;
+			color: var(--ink);
+			background: var(--page);
+			font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+		}
+		header, h1, a { display: flex; align-items: center }
+		header { gap: 18px; padding: 32px 0 24px }
+		h1 { margin: 0 auto 0 0; gap: 12px; font-size: 21px; letter-spacing: -.7px }
+		h1::before {
+			content: ""; width: 10px; height: 10px; border-radius: 3px;
+			margin: 0 13px 13px 0; background: var(--accent);
+			box-shadow: 13px 0 var(--accent), 0 13px var(--accent), 13px 13px #e59650;
+		}
+		header span { color: var(--soft); font-size: 13px }
+		button {
+			cursor: pointer; border: 1px solid var(--edge); border-radius: 50%;
+			display: grid; place-items: center; padding: 0;
+			background: var(--surface); width: 40px; height: 40px; color: var(--ink);
+		}
+		button[hidden], .clock:has(time:empty) { display: none }
+		button::before {
+			content: ""; width: 18px; height: 18px; border-radius: 50%;
+			box-shadow: inset 6px -4px; transform: rotate(-15deg);
+		}
+		[data-theme="dark"] button::before { content: "☀"; font: 22px/18px sans-serif; box-shadow: none }
+		.clock {
+			isolation: isolate; position: relative; overflow: hidden; border-radius: 24px;
+			padding: 0 5%; height: clamp(210px, 29vw, 268px);
+			background: #164444; color: white; display: grid; align-content: center;
+		}
+		canvas, .clock::after { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1 }
+		.clock::after { content: ""; background: linear-gradient(90deg, #082e39c9, #072c3766 34%, transparent 67%) }
+		time { font-size: clamp(62px, 9vw, 91px); letter-spacing: -.065em; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums }
+		#date { margin: 8px 0 0 4px; font-size: clamp(15px, 2vw, 19px); font-weight: 500 }
+		#date::first-letter { text-transform: uppercase }
+		h2 { margin: 34px 0 15px; font-size: 22px; letter-spacing: -.6px }
+		nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px }
+		a {
+			position: relative; padding: 24px; gap: 17px; color: inherit; text-decoration: none;
+			border: 1px solid var(--edge); border-radius: 18px; background: var(--surface);
+		}
+		a::after {
+			content: "↗"; font: 22px/1 Arial, sans-serif; margin-left: auto;
+			color: var(--soft); align-self: flex-start;
+		}
+		a:hover, button:hover { border-color: var(--accent); box-shadow: 0 4px 16px #0e453510 }
+		a:hover::after { color: var(--accent) }
+		:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px }
+		strong { font-size: 18px; letter-spacing: -.45px; font-weight: 620 }
+		small { display: block; font-size: 14px; color: var(--soft); margin-top: 3px }
+		i { flex: none; width: 52px; height: 52px; border-radius: 15px; display: grid; place-items: center }
+		i::before { content: ""; display: block; background: currentColor }
+		.portfolio { background: #d8f3e7; color: #16744d }
+		.portfolio::before { width: 25px; height: 24px; clip-path: polygon(0 100%,0 58%,24% 58%,24% 100%,38% 100%,38% 29%,62% 29%,62% 100%,76% 100%,76% 0,100% 0,100% 100%) }
+		.kuma { background: #daedff; color: #2069b3 }
+		.kuma::before { width: 31px; height: 27px; clip-path: polygon(0 51%,21% 51%,36% 0,44% 0,60% 75%,70% 35%,78% 35%,84% 51%,100% 51%,100% 61%,78% 61%,75% 53%,64% 100%,55% 100%,39% 25%,28% 61%,0 61%) }
+		.morris { background: #eae5ff; color: #7651b5 }
+		.morris::before { content: "›_"; font: bold 22px/22px monospace; text-align: center; background: none; border: 2px solid; border-radius: 5px; width: 26px; padding-bottom: 2px }
+		.rabbitmq { background: #ffead9; color: #c9541b }
+		.rabbitmq::before { width: 8px; height: 8px; margin-left: -17px; border-radius: 2px; box-shadow: 17px -9px, 17px 9px, 8px 0 0 -2px, 11px -3px 0 -2px, 11px 3px 0 -2px, 13px -6px 0 -2px, 13px 6px 0 -2px }
+		@media (max-width: 760px) {
+			header { padding: 19px 0 16px }
+			header span { display: none }
+			.clock { height: 185px; border-radius: 19px }
+			.clock::after { background: linear-gradient(90deg, #082e39c9, #082e3980 50%, transparent 75%) }
+			nav { grid-template-columns: 1fr; gap: 10px }
+			a { padding: 16px; gap: 13px; border-radius: 15px }
+			h2 { font-size: 20px; margin: 24px 0 12px }
+			i { width: 46px; height: 46px; border-radius: 13px }
+			strong { font-size: 17px }
+			small { font-size: 13px; margin-top: 1px }
+			#date { margin-left: 2px }
+		}
+	</style>
+</head>
+<body>
+	<header>
+		<h1>Domácí síť</h1>
+		<span>dashboard.home.example.test</span>
+		<button hidden type="button" aria-label="Tmavý režim"></button>
+	</header>
+	<main>
+		<div class="clock">
+			<canvas aria-hidden="true"></canvas>
+			<time></time>
+			<div id="date"></div>
+		</div>
+		<h2 id="services">Služby</h2>
+		<nav aria-labelledby="services">
+			<a href="https://portfolio.example.test/" target="_blank" rel="noopener noreferrer">
+				<i class="portfolio" aria-hidden="true"></i>
+				<span><strong>My Portfolio Tracker</strong><small>Investice a osobní finance</small></span>
+			</a>
+			<a href="https://kuma.example.test/" target="_blank" rel="noopener noreferrer">
+				<i class="kuma" aria-hidden="true"></i>
+				<span><strong>Uptime Kuma</strong><small>Dostupnost služeb</small></span>
+			</a>
+			<a href="https://morris.example.test/" target="_blank" rel="noopener noreferrer">
+				<i class="morris" aria-hidden="true"></i>
+				<span><strong>Morris</strong><small>Logy a chyby aplikace</small></span>
+			</a>
+			<a href="https://rabbitmq.example.test/" target="_blank" rel="noopener noreferrer">
+				<i class="rabbitmq" aria-hidden="true"></i>
+				<span><strong>RabbitMQ</strong><small>Fronty a zpracování zpráv</small></span>
+			</a>
+		</nav>
+	</main>
+	<script>
+		const time = document.querySelector("time");
+		const day = document.querySelector("#date");
+		const clock = new Intl.DateTimeFormat("cs-CZ", {hour: "2-digit", minute: "2-digit"});
+		const calendar = new Intl.DateTimeFormat("cs-CZ", {weekday: "long", day: "numeric", month: "long", year: "numeric"});
+		function tick() {
+			const now = new Date();
+			time.textContent = clock.format(now);
+			day.textContent = calendar.format(now);
+			setTimeout(tick, 60000 - now.getTime() % 60000);
+		}
+		tick();
+
+		const canvas = document.querySelector("canvas");
+		const toggle = document.querySelector("button");
+		let night = matchMedia("(prefers-color-scheme: dark)").matches;
+		try { night = (localStorage.getItem("theme") || (night ? "dark" : "light")) === "dark" } catch {}
+
+		// Draw the lake and cabin locally, without loading assets or contacting other hosts.
+		function draw() {
+			const c = canvas.getContext("2d");
+			const scale = Math.min(2, devicePixelRatio);
+			canvas.width = canvas.clientWidth * scale;
+			canvas.height = canvas.clientHeight * scale;
+			const w = canvas.width * 260 / canvas.height;
+			c.scale(canvas.height / 260, canvas.height / 260);
+			const gradient = (y, bottom, topColor, bottomColor) => {
+				const fill = c.createLinearGradient(0, y, 0, bottom);
+				fill.addColorStop(0, topColor);
+				fill.addColorStop(1, bottomColor);
+				return fill;
+			};
+			const shape = (color, ...points) => {
+				c.beginPath();
+				for (let i = 0; i < points.length; i += 2) c.lineTo(points[i], points[i + 1]);
+				c.fillStyle = color;
+				c.fill();
+			};
+			let seed = 43;
+			const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+			const sun = w * .72;
+			c.fillStyle = gradient(0, 152, night ? "#102445" : "#7ebcbe", night ? "#64678f" : "#ffe2a6");
+			c.fillRect(0, 0, w, 260);
+			if (night) {
+				c.fillStyle = "#fffa";
+				for (let i = 0; i < 65; i++) c.fillRect(random() * w, random() * 105, 1.6, 1.6);
+			}
+			c.fillStyle = night ? "#fff4d9" : "#fff3c8";
+			c.beginPath();
+			c.arc(sun, 73, night ? 22 : 32, 0, 2 * Math.PI);
+			c.fill();
+			shape(night ? "#424f79" : "#91b5a7", 0,85, w*.28,56, w*.4,109, w*.52,63, w*.54,67, w*.56,57, w*.7,122, w*.9,56, w,80, w,174, 0,174);
+			shape(night ? "#343e63" : "#699a91", 0,75, w*.24,104, w*.35,82, w*.52,128, w*.57,116, w*.71,143, w*.84,95, w,73, w,175, 0,175);
+			shape(night ? "#243855" : "#407979", 0,94, w*.25,145, w*.42,120, w*.62,162, w*.8,142, w,100, w,181, 0,181);
+			c.fillStyle = gradient(166, 260, night ? "#49547a" : "#acd2bb", night ? "#1d3148" : "#397d80");
+			c.fillRect(0, 166, w, 94);
+			for (let i = 0; i < 100; i++) {
+				c.fillStyle = i % 2 ? "#ffffff35" : "#16395326";
+				c.fillRect(random() * w, 167 + random() * 94, 8 + random() * 59, 1.4);
+			}
+			const pine = (x, y, size, color) => {
+				c.fillStyle = color;
+				c.fillRect(x - size * .022, y - size * .45, size * .044, size * .45);
+				for (let i = 0; i < 4; i++) {
+					const b = y - size * (.13 + i * .16);
+					const r = size * (.19 - i * .032);
+					shape(color, x - r,b, x,b - size * .4, x + r,b);
+				}
+			};
+			const forest = night ? "#182c46" : "#22575a";
+			shape(forest, w*.56,189, w*.7,166, w,135, w,189);
+			for (let i = 0; i < 88; i++) {
+				const x = random() * .42 + .58;
+				pine(x * w, 189 - (x - .58) * 112, (random() * 88 + 19) * (x - .55) * 2, forest);
+			}
+			const ground = night ? "#10243b" : "#133f42";
+			shape(ground, w*.62,260, w*.8,211, w,177, w,260);
+			shape(ground, 0,109, w*.17,176, w*.4,226, w*.52,260, 0,260);
+			c.save();
+			c.translate(.82*w, 221);
+			c.scale(Math.min(w/680, 1), Math.min(w/680, 1));
+			shape("#783e2f", -43,2, -43,-35, 7,-33, 7,2);
+			shape("#bc6241", 5,2, 5,-34, 28,-61, 51,-34, 51,2);
+			c.fillStyle = "#492e2e";
+			c.fillRect(-28,-70,9,26);
+			shape("#392e32", -52,-32, -28,-63, 30,-63, 6,-32);
+			shape("#ffbe75", 0,-31, 28,-67, 57,-31, 51,-31, 28,-59, 6,-31);
+			c.fillStyle = "#472c2c";
+			c.fillRect(21,-22,14,24);
+			c.fillStyle = "#ffdb87";
+			for (const x of [-35, -22, -9]) c.fillRect(x,-24,8,13);
+			c.fillRect(24,-39,8,8);
+			c.restore();
+			for (const offset of [0,.03,.067,.105,.94,.98,1]) pine(w*offset, 248 + random()*24, 92 + random()*82, ground);
+			shape(ground, 0,260, w*.8,218, w,226, w,260);
+		}
+		function theme() {
+			document.documentElement.dataset.theme = night ? "dark" : "light";
+			toggle.setAttribute("aria-pressed", String(night));
+			draw();
+		}
+		toggle.hidden = false;
+		toggle.onclick = () => {
+			night = !night;
+			try { localStorage.setItem("theme", night ? "dark" : "light") } catch {}
+			theme();
+		};
+		theme();
+		new ResizeObserver(draw).observe(canvas);
+	</script>
+</body>
+</html>

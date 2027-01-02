@@ -1,0 +1,10 @@
+# Supply the real DNS suffix and existing LAN links in a separate file outside Git.
+domain: ""
+links:
+  portfolio: ""
+  kuma: ""
+  morris: ""
+  rabbitmq: ""
+
+# Enable additional websecure routes individually, e.g. [portfolio, kuma].
+https: []
