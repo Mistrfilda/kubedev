@@ -92,6 +92,8 @@ class AnsibleTests(unittest.TestCase):
                                 reason="Check the GitHub clone URL")
 
     def test_kuma(self):
+        self.check_playbook("localhost,", "save-kuma-login.yml", "--check")
+        self.assertFalse((self.directory / ".config/kubedev/uptime-kuma-login.yml").exists())
         for flags in ("", "pi_apply_kuma=pi_b", "pi_export_kuma=pi_b", "pi_export_kuma=pi_a pi_apply_kuma=pi_a"):
             self.check_playbook(EXAMPLE, "uptime-kuma.yml", *(["-e", flags] if flags else []),
                                 reason="Preview with --check")

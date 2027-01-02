@@ -22,7 +22,7 @@ def fixture():
                 rssTitle=None, analyticsId=None, analyticsScriptUrl=None, analyticsType=None,
                 showCertificateExpiry=0, showOnlyLastHeartbeat=0, domainNameList=[],
                 groups=[dict(id=40, name="Checks", monitors=[dict(name="Jobs", sendUrl=0, url=None)])])
-    return dict(unsupported=0, notifications=[
+    return dict(unsupported=0, otp_required=0, notifications=[
         dict(name="Chat", id=33, isDefault=1, config=dict(type="discord", applyExisting=True,
                                                        discordWebhookUrl="https://example.invalid/mock-sensitive")),
     ], monitors=[
@@ -41,6 +41,7 @@ class ControllerTests(unittest.TestCase):
         mock_home.start()
         self.addCleanup(mock_home.stop)
         self.path = home / ".config/kubedev/uptime-kuma.yml"
+        self.login = self.path.with_name("uptime-kuma-login.yml")
         self.path.parent.mkdir(parents=True, mode=0o700)
         self.document, self.ids = normalize(fixture())
         self.raw = fixture()
@@ -99,16 +100,100 @@ class ControllerTests(unittest.TestCase):
         self.action("export")
         self.raw["monitors"][0]["interval"] = 60
         self.raw["monitors"][0]["id"] = 83
-        self.variables["kuma_plan"] = self.action("preview", check=True)
+        self.variables["kuma_plan"] = self.action("preview")
+        self.assertFalse(self.variables["kuma_plan"]["saved_login"])
+        self.assertFalse(self.variables["kuma_plan"]["otp_required"])
         self.assertEqual(self.variables["kuma_plan"]["summary"]["changes"], ["monitors[1] update interval"])
         self.assertTrue(self.action("apply", check=True)["changed"])
         self.assertFalse(self.writes)
         self.variables.update({key: dict(user_input="mock-sensitive") for key in ("kuma_user", "kuma_password", "kuma_otp")})
         self.assertTrue(self.action("apply")["changed"])
+        self.assertEqual(self.writes[0]["login"], dict(username="mock-sensitive", password="mock-sensitive", token=""))
+        self.assertFalse(self.login.exists())
         self.assertEqual(self.writes[0]["ids"]["monitors"]["Consumer"], 83)
         self.assertEqual(self.writes[0]["changes"]["monitors"], [self.document["monitors"][0]])
         self.assertFalse(self.action("preview", check=True)["changed"])
         self.assertEqual(len(self.writes), 1)
+
+    def save_login(self):
+        with patch.dict(self.variables, inventory_hostname="localhost",
+                        kuma_user={"user_input": "operator"}, kuma_password={"user_input": "mock-sensitive"}):
+            self.assertTrue(self.action("save_login")["changed"])
+
+    def test_save_is_local_private_and_exclusive(self):
+        self.assertTrue(self.action("save_login", check=True)["failed"])
+        with patch.dict(self.variables, inventory_hostname="localhost"):
+            self.assertTrue(self.action("save_login", check=True)["changed"])
+            self.assertFalse(self.login.exists())
+        self.save_login()
+        self.assertEqual(stat.S_IMODE(self.login.stat().st_mode), 0o600)
+        self.assertEqual(private_config(self.login, False, True, None),
+                         dict(username="operator", password="mock-sensitive"))
+        with patch.dict(self.variables, inventory_hostname="localhost",
+                        kuma_user={"user_input": "other"}, kuma_password={"user_input": "different"}):
+            self.assertIn("never overwrites", self.action("save_login")["kuma_error"])
+        self.assertFalse(self.path.exists())
+        self.assertFalse(self.writes)
+
+    def test_saved_login_is_used_only_for_a_pending_apply(self):
+        self.save_login()
+        self.action("export")
+        self.raw["monitors"][0]["interval"] = 60
+        self.variables["kuma_plan"] = self.action("preview")
+        self.assertTrue(self.variables["kuma_plan"]["saved_login"])
+        self.assertFalse(self.variables["kuma_plan"]["otp_required"])
+        self.assertTrue(self.action("apply")["changed"])
+        self.assertEqual(self.writes[0]["login"], dict(username="operator", password="mock-sensitive", token=""))
+        self.assertFalse(self.action("preview", check=True)["changed"])
+
+    def test_saved_login_still_requires_a_live_second_factor(self):
+        self.save_login()
+        self.raw["otp_required"] = 1
+        self.action("export")
+        self.raw["monitors"][0]["interval"] = 60
+        self.variables["kuma_plan"] = self.action("preview")
+        self.assertTrue(self.variables["kuma_plan"]["otp_required"])
+        self.assertIn("one-time", self.action("apply")["kuma_error"])
+        self.assertFalse(self.writes)
+        self.variables["kuma_otp"] = {"user_input": "001234"}
+        self.assertTrue(self.action("apply")["changed"])
+        self.assertEqual(self.writes[0]["login"]["token"], "001234")
+        self.assertNotIn("001234", self.login.read_text())
+
+    def test_bad_login_ignored_for_export_preview_and_no_change(self):
+        self.login.write_text("invalid: [mock-sensitive")
+        self.login.chmod(0o600)
+        self.assertTrue(self.action("export")["changed"])
+        self.assertFalse(self.action("preview")["pending"])
+        self.assertFalse(self.action("apply")["changed"])
+        self.raw["monitors"][0]["interval"] = 60
+        self.assertTrue(self.action("preview", check=True)["pending"])
+        self.assertTrue(self.action("apply", check=True)["pending"])
+        self.variables["kuma_plan"] = self.action("preview")
+        self.assertIn("uptime-kuma-login.yml", self.action("apply")["kuma_error"])
+        self.assertFalse(self.writes)
+
+    def test_reject_unsafe_and_invalid_login_without_fallback(self):
+        self.action("export")
+        self.raw["monitors"][0]["interval"] = 60
+        self.login.symlink_to(self.path.parent / "missing")
+        self.variables["kuma_plan"] = self.action("preview")
+        self.assertTrue(self.variables["kuma_plan"]["saved_login"])
+        self.assertTrue(self.action("apply")["failed"])
+        self.login.unlink()
+        self.login.hardlink_to(self.path)
+        self.assertTrue(self.action("apply")["failed"])
+        self.login.unlink()
+        self.save_login()
+        self.login.chmod(0o644)
+        self.assertIn("0600", self.action("apply")["kuma_error"])
+        self.login.chmod(0o600)
+        for content in ("username: op", "username: op\npassword: 42", "username: op\npassword: ''",
+                        "username: op\npassword: mock-sensitive\ntoken: forbidden",
+                        "username: op\npassword: mock-sensitive\npassword: other"):
+            self.login.write_text(content)
+            self.assertTrue(self.action("apply")["failed"])
+        self.assertFalse(self.writes)
 
     def test_partial_run_and_invalid_input_do_not_trigger_writes(self):
         self.action("export")

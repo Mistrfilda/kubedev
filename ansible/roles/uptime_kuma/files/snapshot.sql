@@ -2,6 +2,7 @@
 -- consumes this result. Never redirect it to the terminal or to a log.
 PRAGMA query_only = ON;
 SELECT json_object(
+  'otp_required', EXISTS (SELECT 1 FROM user WHERE twofa_status = 1),
   'unsupported',
     (SELECT count(*) FROM user) != 1
     OR EXISTS (SELECT 1 FROM monitor WHERE proxy_id IS NOT NULL OR subtype IS NOT NULL)

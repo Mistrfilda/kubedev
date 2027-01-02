@@ -3,3 +3,5 @@
 /docs/cluster.local.md.bak
 /ansible/private-scripts/
 /ansible/roles/uptime_kuma/action_plugins/__pycache__/
+
+uptime-kuma-login.yml

@@ -13,6 +13,7 @@ import yaml
 
 
 FILES = Path(__file__).resolve().parents[1] / "files"
+LOGIN_FILE = "uptime-kuma-login.yml"
 SECTIONS = ("notifications", "monitors", "pages")
 COMMON = set("name type parent active description weight interval retryInterval maxretries "
              "resendInterval timeout upsideDown conditions notifications".split())
@@ -52,27 +53,58 @@ class UniqueLoader(yaml.SafeLoader):
 
 def private_config(path, export, preview, document):
     folder = path.parent
-    if export and not preview:
-        folder.mkdir(mode=0o700, exist_ok=True)
+    if export and not os.path.lexists(folder):
+        if preview:
+            return document
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     require(folder.is_dir() and not folder.is_symlink() and folder.stat().st_uid == os.getuid()
             and stat.S_IMODE(folder.stat().st_mode) == 0o700, "Use a private ~/.config/kubedev directory (0700).")
     if export:
-        require(not os.path.lexists(path), "Private Kuma file already exists. Export never overwrites it.")
+        require(not os.path.lexists(path), "Private Kuma file already exists. This operation never overwrites it.")
         if not preview:
             data = yaml.safe_dump(document, allow_unicode=True, sort_keys=False, width=120)
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
                 stream.write(data)
         return document
-    require(path.is_file() and not path.is_symlink(), "Export or restore ~/.config/kubedev/uptime-kuma.yml first.")
+    require(path.is_file() and not path.is_symlink(), f"Expected a regular private {path.name} in ~/.config/kubedev.")
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as stream:
         info = os.fstat(stream.fileno())
-        require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1,
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1,
                 "The private file must be owned by you, unlinked from other files and mode 0600.")
         document = yaml.load(stream, Loader=UniqueLoader)
         # Reject non-JSON values (including accidental YAML dates) during preview.
         json.dumps(document, allow_nan=False)
         return document
+
+
+def validate_login(login):
+    require(isinstance(login, dict) and set(login) == {"username", "password"}
+            and all(isinstance(value, str) and value.strip() for value in login.values()),
+            "The Kuma login must contain only a non-empty username and password as strings.")
+    return login
+
+
+def interactive_login(task_vars):
+    # Strip Ansible's string tags before serializing the local YAML.
+    return validate_login({key: str(task_vars[var].get("user_input") or "") for key, var in (
+        ("username", "kuma_user"), ("password", "kuma_password"))})
+
+
+def apply_login(path, task_vars, otp_required):
+    if task_vars["kuma_plan"]["saved_login"]:
+        try:
+            login = validate_login(private_config(path, False, False, None))
+        except Invalid:
+            raise
+        except Exception:
+            raise Invalid("Cannot read uptime-kuma-login.yml. Check the private YAML.") from None
+    else:
+        login = interactive_login(task_vars)
+    token = task_vars.get("kuma_otp", {}).get("user_input") if otp_required else ""
+    require(not otp_required or (isinstance(token, str) and token.strip()), "Enter the current Kuma one-time code.")
+    return {**login, "token": token}
 
 
 def index(items, key="name"):
@@ -218,7 +250,7 @@ class ActionModule(ActionBase):
     def snapshot(self, context):
         raw = self.execute(context, ["sqlite3", "-batch", "-bail", "-init", "/dev/null", "-readonly",
                                      "/app/data/kuma.db"], (FILES / "snapshot.sql").read_bytes())
-        return normalize(raw)
+        return (*normalize(raw), bool(raw["otp_required"]))
 
     def run(self, tmp=None, task_vars=None):
         result = super().run(tmp, task_vars)
@@ -227,25 +259,33 @@ class ActionModule(ActionBase):
             op = self._task.args["operation"]
             target = task_vars["inventory_hostname"]
             preview = self._task.check_mode
+            directory = Path.home() / ".config/kubedev"
+            login_path = directory / LOGIN_FILE
+            if op == "save_login":
+                require(target == "localhost", "Save the Kuma login on localhost only.")
+                private_config(login_path, True, preview, None if preview else interactive_login(task_vars))
+                result.update(changed=True)
+                return result
             require(op in ("preview", "export", "apply") and task_vars["kuma_pod"]["rc"] == 0,
                     "Run the complete Kuma playbook.")
             export = op == "export"
             if export or op == "apply":
                 require(task_vars.get(f"pi_{op}_kuma") == target, "Specify the exact primary alias.")
             context = task_vars["k8s_context"]
-            live, ids = self.snapshot(context)
-            path = Path.home() / ".config/kubedev/uptime-kuma.yml"
+            live, ids, otp_required = self.snapshot(context)
+            path = directory / "uptime-kuma.yml"
             if export:
                 plan(live, live)
             desired = private_config(path, export, preview, live)
             changes, details = plan(desired, live)
             counts = {s: len(desired[s]) for s in SECTIONS}
             summary = {"objects": counts, "changes": ["export private YAML"] if export else details}
+            if op == "preview" and not preview and details and task_vars.get("pi_apply_kuma") == target:
+                # Only expose prompt decisions. Read the file after the apply guard below.
+                result.update(saved_login=os.path.lexists(login_path), otp_required=otp_required)
             if op == "apply" and not preview and details:
                 require(task_vars["kuma_plan"]["summary"] == summary, "Plan changed. Preview again.")
-                login = {key: task_vars[var]["user_input"] for key, var in (
-                    ("username", "kuma_user"), ("password", "kuma_password"), ("token", "kuma_otp"))}
-                require(login["username"] and login["password"], "Enter dashboard credentials interactively.")
+                login = apply_login(login_path, task_vars, otp_required)
                 data = json.dumps({"login": login, "changes": changes, "ids": ids}).encode()
                 reply = self.execute(context, ["node", "-e", (FILES / "apply.js").read_text()], data)
                 require(reply.get("ok"), "Kuma rejected an operation. Check login and run --check for remaining changes.")

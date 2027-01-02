@@ -60,6 +60,33 @@ Discord webhook. Keep it outside Git and back it up securely off both machines.
 Keep Ansible debug logging off. The play reads SQLite in read-only mode over SSH.
 Only counts and the positions and field names of proposed changes appear in the recap.
 
+### Save the dashboard login on the Mac
+
+This step is optional. From the repository root, run the
+[local setup play](../ansible/save-kuma-login.yml) once in a terminal.
+Use your Uptime Kuma dashboard account at the two hidden prompts.
+
+```bash
+ansible-playbook -i localhost, ansible/save-kuma-login.yml
+```
+
+The play runs on the Mac without contacting the Pi or testing the login. It
+creates `~/.config/kubedev/uptime-kuma-login.yml` with mode `0600` in the
+private directory (`0700`). The file contains **plaintext** `username` and
+`password` strings. Keep it out of Git, shared folders and logs. Anyone who
+can read it can use the password. Keep [Ansible debug logging](https://docs.ansible.com/projects/ansible/latest/reference_appendices/logging.html)
+off. Setup refuses to overwrite an existing file.
+
+The normal apply command below reads the login only when a reviewed change
+is pending. Check mode, export and unchanged runs skip it. The controller
+rejects unsafe permissions, links, duplicate keys and unexpected fields.
+Move the login file out of the way to return to interactive prompts or rerun
+setup after a password change. Remove any obsolete copy securely.
+
+If the Kuma account has two-factor authentication enabled, each apply with
+changes still prompts for a fresh code. The play never saves that code or
+the second-factor secret.
+
 ### Edit and apply
 
 Edit the private YAML directly. Its three lists hold Discord notifications,
@@ -92,8 +119,9 @@ ansible-playbook -i "$inventory" ansible/uptime-kuma.yml -e pi_apply_kuma=pi_a
 ansible-playbook -i "$inventory" ansible/uptime-kuma.yml --check
 ```
 
-When changes are pending, enter the dashboard username, password and optional
-second factor at the hidden prompts. These credentials stay out of the document.
+Without a [saved login](#save-the-dashboard-login-on-the-mac), enter the
+dashboard username and password at the hidden prompts when changes are pending.
+Keep credentials for the dashboard out of the monitor definitions.
 The [controller plugin](../ansible/roles/uptime_kuma/action_plugins/kuma_sync.py)
 sends changes through SSH to the [Kuma client](../ansible/roles/uptime_kuma/files/apply.js)
 inside the pod. Only the authenticated application API performs writes.

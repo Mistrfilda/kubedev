@@ -1,0 +1,10 @@
+---
+- name: Save the Uptime Kuma dashboard login on this Mac
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Set up the optional controller login
+      ansible.builtin.import_role:
+        name: uptime_kuma
+        tasks_from: save_login

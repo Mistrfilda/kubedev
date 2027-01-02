@@ -1,0 +1,14 @@
+---
+- name: Read the Kuma dashboard username
+  ansible.builtin.pause:
+    prompt: Kuma dashboard username
+    echo: false
+  register: kuma_user
+  no_log: true
+
+- name: Read the Kuma dashboard password
+  ansible.builtin.pause:
+    prompt: Kuma dashboard password
+    echo: false
+  register: kuma_password
+  no_log: true

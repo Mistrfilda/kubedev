@@ -38,26 +38,17 @@
     - pi_apply_kuma is defined
     - kuma_plan.pending
   block:
-    - name: Read the Kuma dashboard username
-      ansible.builtin.pause:
-        prompt: Kuma dashboard username
-        echo: false
-      register: kuma_user
-      no_log: true
+    - name: Ask for the dashboard login when no saved login exists
+      ansible.builtin.import_tasks: prompt_login.yml
+      when: not kuma_plan.saved_login
 
-    - name: Read the Kuma dashboard password
+    - name: Read the current second factor if Kuma requires it
       ansible.builtin.pause:
-        prompt: Kuma dashboard password
-        echo: false
-      register: kuma_password
-      no_log: true
-
-    - name: Read an optional second factor
-      ansible.builtin.pause:
-        prompt: Kuma one-time code (Enter if two-factor authentication is disabled)
+        prompt: Kuma one-time code
         echo: false
       register: kuma_otp
       no_log: true
+      when: kuma_plan.otp_required
 
     - name: Recheck the plan, apply changes and verify convergence
       kuma_sync:

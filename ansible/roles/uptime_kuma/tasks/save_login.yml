@@ -1,0 +1,24 @@
+---
+- name: Create the private login file without connecting to Kuma
+  block:
+    - name: Check the private destination before prompting
+      kuma_sync:
+        operation: save_login
+      check_mode: true
+      changed_when: false
+      no_log: true
+      diff: false
+
+    - name: Ask for the dashboard login
+      ansible.builtin.import_tasks: prompt_login.yml
+      when: not ansible_check_mode
+
+    - name: Save only the username and password on the controller
+      kuma_sync:
+        operation: save_login
+      no_log: true
+      diff: false
+  rescue:
+    - name: Report only the sanitized error
+      ansible.builtin.fail:
+        msg: "{{ ansible_failed_result.kuma_error | default('Could not save the private Kuma login.') }}"

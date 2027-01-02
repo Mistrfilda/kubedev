@@ -107,6 +107,8 @@ Follow the [one-time export and restore guide](../docs/uptime-kuma.md#manage-the
 after deploying Kuma and creating the dashboard account. The separate
 [Kuma play](uptime-kuma.yml) uses `~/.config/kubedev/uptime-kuma.yml` on the Mac.
 Once the private file exists, preview differences without logging into the dashboard.
+For unattended applies without two-factor authentication, optionally
+[save the dashboard login on the Mac](../docs/uptime-kuma.md#save-the-dashboard-login-on-the-mac).
 
 ```bash
 ansible-playbook -i "$inventory" ansible/uptime-kuma.yml --check
